@@ -28,6 +28,17 @@ def init_ssl_tables() -> None:
     with _conn() as conn:
         conn.execute(
             """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('offline_mode', '1')"
+        )
+        conn.execute(
+            """
             CREATE TABLE IF NOT EXISTS servers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT UNIQUE NOT NULL,
@@ -36,11 +47,19 @@ def init_ssl_tables() -> None:
                 username TEXT NOT NULL,
                 key_path TEXT,
                 webserver TEXT DEFAULT 'nginx' NOT NULL,
+                ssl_mode TEXT DEFAULT 'offline_ca' NOT NULL,
+                acme_url TEXT,
                 email TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
             """
         )
+        # Mevcut veritabanı için eksik kolon migration
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(servers)").fetchall()]
+        if "ssl_mode" not in cols:
+            conn.execute("ALTER TABLE servers ADD COLUMN ssl_mode TEXT DEFAULT 'offline_ca' NOT NULL")
+        if "acme_url" not in cols:
+            conn.execute("ALTER TABLE servers ADD COLUMN acme_url TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS server_domains (
@@ -109,6 +128,25 @@ def _run_ssh(server: sqlite3.Row, remote_cmd: str, timeout: int = 120) -> Tuple[
         return -1, "", str(e)
 
 
+def get_offline_mode() -> bool:
+    with _conn() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'offline_mode'").fetchone()
+        if not row:
+            return True
+        return row["value"] == "1"
+
+
+def set_offline_mode(enabled: bool) -> bool:
+    with _conn() as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES ('offline_mode', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            ("1" if enabled else "0",),
+        )
+        conn.commit()
+    return enabled
+
+
 def list_servers() -> List[Dict[str, Any]]:
     with _conn() as conn:
         servers = conn.execute("SELECT * FROM servers ORDER BY id DESC").fetchall()
@@ -126,6 +164,8 @@ def list_servers() -> List[Dict[str, Any]]:
                 "username": s["username"],
                 "key_path": s["key_path"],
                 "webserver": s["webserver"],
+                "ssl_mode": s["ssl_mode"] or "offline_ca",
+                "acme_url": s["acme_url"],
                 "email": s["email"],
                 "created_at": s["created_at"],
                 "domains": [dict(d) for d in doms],
@@ -140,24 +180,30 @@ def create_server(payload: Dict[str, Any]) -> Dict[str, Any]:
     username = (payload.get("username") or "").strip()
     key_path = (payload.get("key_path") or "").strip() or None
     webserver = (payload.get("webserver") or "nginx").strip().lower()
-    email = (payload.get("email") or "").strip()
+    ssl_mode = (payload.get("ssl_mode") or "offline_ca").strip().lower()
+    acme_url = (payload.get("acme_url") or "").strip() or None
+    email = (payload.get("email") or "admin@local.internal").strip()
 
     if not name or not host or not username:
         raise ValueError("Sunucu adı, host/IP ve kullanıcı adı zorunludur.")
     if webserver not in ("nginx", "apache", "standalone", "iis"):
         raise ValueError("Web sunucusu nginx, apache, standalone veya iis olmalıdır.")
+    if ssl_mode not in ("offline_ca", "internal_acme", "online_le"):
+        raise ValueError("SSL modu offline_ca, internal_acme veya online_le olmalıdır.")
+    if ssl_mode == "internal_acme" and not acme_url:
+        raise ValueError("Kurum içi ACME modu için ACME sunucu URL'si gereklidir.")
     if not SAFE_EMAIL_RE.match(email):
-        raise ValueError("Geçerli bir Let's Encrypt e-posta adresi girin.")
+        raise ValueError("Geçerli bir e-posta adresi girin.")
 
     now = datetime.now(timezone.utc).isoformat()
     with _conn() as conn:
         try:
             cur = conn.execute(
                 """
-                INSERT INTO servers (name, host, port, username, key_path, webserver, email, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO servers (name, host, port, username, key_path, webserver, ssl_mode, acme_url, email, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (name, host, port, username, key_path, webserver, email, now),
+                (name, host, port, username, key_path, webserver, ssl_mode, acme_url, email, now),
             )
             conn.commit()
             sid = cur.lastrowid
@@ -333,11 +379,131 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
             raise ValueError("Sunucu bulunamadı.")
 
     webserver = srv["webserver"]
+    ssl_mode = (srv["ssl_mode"] or "offline_ca").lower()
+    acme_url = (srv["acme_url"] or "").strip()
     raw_email = srv["email"]
     email = shlex.quote(raw_email)
     started_at = datetime.now(timezone.utc).isoformat()
 
-    if webserver == "iis":
+    if get_offline_mode() and ssl_mode == "online_le":
+        raise ValueError(
+            "Çevrimdışı Güvenlik Modu aktif! Dış ağa (Let's Encrypt) çıkış engellendi. "
+            "Sunucu SSL modunu 'İnternetsiz Dahili CA (Offline)' veya 'Kurum İçi ACME' seçin."
+        )
+
+    if ssl_mode == "offline_ca":
+        if webserver == "iis":
+            # Windows Server IIS: %100 internetsiz yerel sertifika üretimi + IIS 443 binding
+            ps_lines = [
+                "$ErrorActionPreference = 'Continue'",
+                "Import-Module WebAdministration -ErrorAction SilentlyContinue",
+                "Write-Output 'Mod: Tam Cevrimdisi (Windows IIS Yerel Sertifika - Sifir Dis Baglanti)'",
+                "$failed = 0",
+            ]
+            for dom in valid_domains:
+                dns_names = f"'{dom}','www.{dom}'" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else f"'{dom}'"
+                ps_lines.extend([
+                    f"Write-Output '=== OFFLINE SSL KURULUMU (IIS): {dom} ==='",
+                    f"$cert = New-SelfSignedCertificate -DnsName @({dns_names}) -CertStoreLocation 'cert:\\LocalMachine\\My' -NotAfter (Get-Date).AddDays(825) -FriendlyName 'LocalSSL-{dom}'",
+                    "if ($cert) {",
+                    f"  $binding = Get-WebBinding -Protocol 'https' -HostHeader '{dom}' -ErrorAction SilentlyContinue",
+                    "  if ($binding) { $binding.AddSslCertificate($cert.Thumbprint, 'My') }",
+                    f"  Write-Output ('THUMBPRINT:' + $cert.Thumbprint)",
+                    f"  Write-Output 'OK:{dom}'",
+                    "} else {",
+                    f"  Write-Output 'FAIL:{dom}'; $failed = 1",
+                    "}",
+                ])
+            ps_lines.append("exit $failed")
+            full_script = _ps_encoded_cmd("\n".join(ps_lines))
+        else:
+            # Linux / POSIX: %100 internetsiz yerel Dahili Root CA + OpenSSL SAN sertifikası
+            cmd_parts = [
+                "set +e",
+                'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
+                'echo "Mod: Tam Çevrimdışı (Dahili OpenSSL CA - Sıfır Dış Bağlantı)"',
+                'if ! command -v openssl >/dev/null 2>&1; then echo "HATA: Sunucuda openssl kurulu değil."; exit 127; fi',
+                'CA_DIR="/etc/ssl/local-ca"',
+                'CERT_BASE="/etc/ssl/local-certs"',
+                '$SUDO mkdir -p "$CA_DIR" "$CERT_BASE"',
+                'if [ ! -f "$CA_DIR/ca.key" ] || [ ! -f "$CA_DIR/ca.crt" ]; then',
+                '  echo "Yerel Dahili Root CA oluşturuluyor ($CA_DIR/ca.crt)..."',
+                '  $SUDO openssl genrsa -out "$CA_DIR/ca.key" 4096 2>/dev/null',
+                '  $SUDO openssl req -x509 -new -nodes -key "$CA_DIR/ca.key" -sha256 -days 3650 -subj "/CN=Local Internal Root CA" -out "$CA_DIR/ca.crt"',
+                'fi',
+                "FAILED=0",
+            ]
+            for dom in valid_domains:
+                sdom = shlex.quote(dom)
+                san = f"DNS:{dom},DNS:www.{dom}" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else f"DNS:{dom}"
+                cmd_parts.extend([
+                    f"echo '=== OFFLINE SSL KURULUMU: {dom} ==='",
+                    f'DDIR="$CERT_BASE/{dom}"',
+                    '$SUDO mkdir -p "$DDIR"',
+                    '$SUDO openssl genrsa -out "$DDIR/privkey.pem" 2048 2>/dev/null',
+                    f'$SUDO openssl req -new -key "$DDIR/privkey.pem" -subj "/CN={dom}" -out "$DDIR/cert.csr"',
+                    f'printf "subjectAltName={san}\\nbasicConstraints=CA:FALSE\\nkeyUsage=digitalSignature,keyEncipherment\\nextendedKeyUsage=serverAuth\\n" | $SUDO tee "$DDIR/ext.cnf" >/dev/null',
+                    '$SUDO openssl x509 -req -in "$DDIR/cert.csr" -CA "$CA_DIR/ca.crt" -CAkey "$CA_DIR/ca.key" -CAcreateserial -out "$DDIR/cert.pem" -days 825 -sha256 -extfile "$DDIR/ext.cnf" 2>/dev/null',
+                    'if [ $? -eq 0 ]; then',
+                    '  $SUDO sh -c "cat \'$DDIR/cert.pem\' \'$CA_DIR/ca.crt\' > \'$DDIR/fullchain.pem\'"',
+                    '  $SUDO chmod 600 "$DDIR/privkey.pem"',
+                    f'  echo "SERTIFIKA: $DDIR/fullchain.pem | KEY: $DDIR/privkey.pem"',
+                    f'  echo "OK:{dom}"',
+                    'else',
+                    f'  echo "FAIL:{dom}"; FAILED=1',
+                    'fi',
+                ])
+            if webserver == "nginx":
+                cmd_parts.append("$SUDO nginx -t && ($SUDO systemctl reload nginx 2>/dev/null || $SUDO service nginx reload 2>/dev/null || $SUDO nginx -s reload 2>/dev/null || true)")
+            elif webserver == "apache":
+                cmd_parts.append("$SUDO systemctl reload apache2 2>/dev/null || $SUDO systemctl reload httpd 2>/dev/null || $SUDO apachectl graceful 2>/dev/null || true")
+            cmd_parts.append("exit $FAILED")
+            full_script = "\n".join(cmd_parts)
+
+    elif ssl_mode == "internal_acme":
+        if webserver == "iis":
+            safe_ps_email = raw_email.replace("'", "''")
+            safe_acme = acme_url.replace("'", "''")
+            ps_lines = [
+                "$ErrorActionPreference = 'Continue'",
+                "$wacs = $null",
+                "if (Get-Command wacs -ErrorAction SilentlyContinue) { $wacs = (Get-Command wacs).Source }",
+                "elseif (Test-Path 'C:\\win-acme\\wacs.exe') { $wacs = 'C:\\win-acme\\wacs.exe' }",
+                "if (-not $wacs) { Write-Output 'HATA: Cevrimdisi modda C:\\win-acme\\wacs.exe sunucuda onceden kurulu olmalidir.'; exit 127 }",
+                "$failed = 0",
+            ]
+            for dom in valid_domains:
+                hosts_arg = f"{dom},www.{dom}" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else dom
+                ps_lines.append(f"Write-Output '=== KURUM ICI ACME SSL (IIS): {dom} ==='")
+                ps_lines.append(
+                    f"& $wacs --baseuri '{safe_acme}' --source manual --host '{hosts_arg}' --validation selfhosting "
+                    f"--installation iis --emailaddress '{safe_ps_email}' --accepttos --unattended"
+                )
+                ps_lines.append(f"if ($LASTEXITCODE -eq 0) {{ Write-Output 'OK:{dom}' }} else {{ Write-Output 'FAIL:{dom}'; $failed = 1 }}")
+            ps_lines.append("exit $failed")
+            full_script = _ps_encoded_cmd("\n".join(ps_lines))
+        else:
+            safe_acme = shlex.quote(acme_url)
+            cmd_parts = [
+                "set +e",
+                'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
+                'if ! command -v certbot >/dev/null 2>&1; then echo "HATA: Kurum içi ACME modu için sunucuda certbot önceden kurulu olmalıdır."; exit 127; fi',
+                "FAILED=0",
+            ]
+            for dom in valid_domains:
+                d_flags = f"-d {shlex.quote(dom)}"
+                if include_www and not dom.startswith("www.") and dom.count(".") == 1:
+                    d_flags += f" -d {shlex.quote('www.' + dom)}"
+                mode_flag = "--nginx --redirect" if webserver == "nginx" else "--apache --redirect" if webserver == "apache" else "certonly --standalone"
+                cmd_parts.append(f"echo '=== KURUM ICI ACME SSL: {dom} ==='")
+                cmd_parts.append(
+                    f"if $SUDO certbot {mode_flag} --server {safe_acme} {d_flags} --non-interactive --agree-tos -m {email}; "
+                    f"then echo 'OK:{dom}'; else echo 'FAIL:{dom}'; FAILED=1; fi"
+                )
+            cmd_parts.append("exit $FAILED")
+            full_script = "\n".join(cmd_parts)
+
+    elif webserver == "iis":
         # Windows Server (IIS) için PowerShell + win-acme (wacs.exe) otomatik kurulumu
         ps_lines = [
             "$ErrorActionPreference = 'Continue'",

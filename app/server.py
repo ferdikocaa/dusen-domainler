@@ -19,9 +19,11 @@ from app.services.ssl_deploy_service import (
     delete_server_domain,
     deploy_ssl_bulk,
     discover_server_domains,
+    get_offline_mode,
     init_ssl_tables,
     list_deploy_logs,
     list_servers,
+    set_offline_mode,
     test_server_ssh,
 )
 
@@ -94,10 +96,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(items)
 
         if path == "/api/check":
+            if get_offline_mode():
+                return self._send_json(
+                    {"detail": "Çevrimdışı güvenlik modu aktif: dış ağ (RDAP/Google/Wayback) istekleri engellendi."},
+                    status=403,
+                )
             domain = (qs.get("domain", [""])[0]).strip()
             if len(domain) < 3:
                 return self._send_json({"detail": "Geçerli bir domain girin."}, status=400)
             return self._send_json(check_single_domain(domain))
+
+        if path == "/api/settings":
+            return self._send_json({"offline_mode": get_offline_mode()})
 
         if path == "/api/servers":
             return self._send_json(list_servers())
@@ -112,15 +122,30 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/dropping/refresh":
+            if get_offline_mode():
+                return self._send_json(
+                    {"detail": "Çevrimdışı güvenlik modu aktif: dış kaynaklara (Dynadot/Park.io) bağlantı engellendi."},
+                    status=403,
+                )
             count = refresh_dropping_domains()
             return self._send_json({"status": "ok", "count": count})
 
         m = ANALYZE_RE.match(path)
         if m:
+            if get_offline_mode():
+                return self._send_json(
+                    {"detail": "Çevrimdışı güvenlik modu aktif: Google/Wayback istekleri engellendi."},
+                    status=403,
+                )
             item = analyze_dropping_domain(int(m.group(1)))
             if not item:
                 return self._send_json({"detail": "Kayıt bulunamadı."}, status=404)
             return self._send_json(item)
+
+        if path == "/api/settings":
+            payload = self._read_json()
+            enabled = bool(payload.get("offline_mode", True))
+            return self._send_json({"offline_mode": set_offline_mode(enabled)})
 
         if path == "/api/servers":
             try:

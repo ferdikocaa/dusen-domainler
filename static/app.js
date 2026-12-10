@@ -359,8 +359,62 @@ document.getElementById("drop-max-len").addEventListener("change", () => fetchDr
 document.getElementById("drop-sort").addEventListener("change", () => fetchDroppingDomains(false));
 document.getElementById("drop-no-bids").addEventListener("change", () => fetchDroppingDomains(false));
 
-// İlk yükleme
-fetchDroppingDomains(true);
+// İlk yükleme: varsayılan olarak Sunucular & Toplu SSL sekmesini aç (çevrimdışı modda sıfır dış istek)
+const appConfig = { offlineMode: true };
+
+async function loadAppSettings() {
+  try {
+    const res = await fetch("/api/settings");
+    if (!res.ok) return;
+    const data = await res.json();
+    appConfig.offlineMode = Boolean(data.offline_mode);
+    renderOfflineBadge();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function renderOfflineBadge() {
+  const btn = document.getElementById("btn-offline-toggle");
+  if (!btn) return;
+  if (appConfig.offlineMode) {
+    btn.className = "inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 transition";
+    btn.textContent = "Çevrimdışı Koruma: AKTİF (Sıfır Dış Çıkış)";
+  } else {
+    btn.className = "inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 transition";
+    btn.textContent = "Çevrimiçi Mod (Dış Ağ Açık)";
+  }
+}
+
+document.getElementById("btn-offline-toggle")?.addEventListener("click", async () => {
+  const next = !appConfig.offlineMode;
+  const res = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ offline_mode: next }),
+  });
+  if (res.ok) {
+    const data = await res.json();
+    appConfig.offlineMode = Boolean(data.offline_mode);
+    renderOfflineBadge();
+    showToast(
+      appConfig.offlineMode
+        ? "Çevrimdışı koruma açıldı: dış internete tüm çıkışlar engellendi."
+        : "Çevrimiçi mod açıldı: dış kaynaklara erişime izin verildi.",
+      appConfig.offlineMode ? "success" : "info"
+    );
+  }
+});
+
+document.getElementById("srv-ssl-mode")?.addEventListener("change", (e) => {
+  const wrap = document.getElementById("srv-acme-wrap");
+  if (e.target.value === "internal_acme") wrap.classList.remove("hidden");
+  else wrap.classList.add("hidden");
+});
+
+loadAppSettings();
+fetchDroppingDomains(false);
+switchMainTab("servers");
 
 // ============================================================
 // SEKMELER & SUNUCULAR + TOPLU SSL KURULUMU
@@ -424,6 +478,7 @@ function renderServers() {
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-semibold text-white">${escapeHtml(s.name)}</span>
               <span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] uppercase text-emerald-300">${escapeHtml(s.webserver)}</span>
+              <span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] text-cyan-300">${s.ssl_mode === "offline_ca" ? "Offline CA" : s.ssl_mode === "internal_acme" ? "Kurum İçi ACME" : "Let's Encrypt"}</span>
             </div>
             <div class="mt-1 font-mono text-[11px] text-slate-400">
               ${escapeHtml(s.username)}@${escapeHtml(s.host)}:${s.port} • ${escapeHtml(s.email)}
@@ -522,6 +577,8 @@ document.getElementById("server-form").addEventListener("submit", async (e) => {
     port: parseInt(document.getElementById("srv-port").value, 10) || 22,
     username: document.getElementById("srv-user").value.trim(),
     webserver: document.getElementById("srv-web").value,
+    ssl_mode: document.getElementById("srv-ssl-mode").value,
+    acme_url: document.getElementById("srv-acme-url").value.trim() || null,
     key_path: document.getElementById("srv-key").value.trim() || null,
     email: document.getElementById("srv-email").value.trim(),
   };
