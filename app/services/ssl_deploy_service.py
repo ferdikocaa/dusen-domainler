@@ -1,3 +1,4 @@
+import base64
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -143,8 +144,8 @@ def create_server(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     if not name or not host or not username:
         raise ValueError("Sunucu adı, host/IP ve kullanıcı adı zorunludur.")
-    if webserver not in ("nginx", "apache", "standalone"):
-        raise ValueError("Web sunucusu nginx, apache veya standalone olmalıdır.")
+    if webserver not in ("nginx", "apache", "standalone", "iis"):
+        raise ValueError("Web sunucusu nginx, apache, standalone veya iis olmalıdır.")
     if not SAFE_EMAIL_RE.match(email):
         raise ValueError("Geçerli bir Let's Encrypt e-posta adresi girin.")
 
@@ -174,23 +175,48 @@ def delete_server(server_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def _ps_encoded_cmd(ps_script: str) -> str:
+    encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+    return f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}"
+
+
 def test_server_ssh(server_id: int) -> Dict[str, Any]:
     with _conn() as conn:
         srv = conn.execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
         if not srv:
             return {"ok": False, "message": "Sunucu bulunamadı."}
 
-    check_cmd = (
-        "echo USER=$(whoami); "
-        "echo HOST=$(hostname); "
-        "OS_ID=$(. /etc/os-release 2>/dev/null && echo \"${ID:-unknown} ${VERSION_ID:-}\" || uname -s); "
-        "echo OS=$OS_ID; "
-        "command -v certbot >/dev/null 2>&1 && echo CERTBOT=$(certbot --version 2>&1 | head -1) || echo CERTBOT=kurulu_degil; "
-        "([ -x \"$HOME/.acme.sh/acme.sh\" ] && echo ACME_SH=kurulu) || (command -v acme.sh >/dev/null 2>&1 && echo ACME_SH=kurulu) || echo ACME_SH=yok; "
-        "command -v nginx >/dev/null 2>&1 && echo NGINX=var || echo NGINX=yok; "
-        "(command -v apache2 >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1) && echo APACHE=var || echo APACHE=yok"
-    )
-    code, out, err = _run_ssh(srv, check_cmd, timeout=15)
+    if srv["webserver"] == "iis":
+        ps = """
+Write-Output ("USER=" + $env:USERNAME)
+Write-Output ("HOST=" + $env:COMPUTERNAME)
+try { Write-Output ("OS=" + (Get-CimInstance Win32_OperatingSystem).Caption) } catch { Write-Output "OS=Windows" }
+if (Get-Command wacs -ErrorAction SilentlyContinue) {
+  Write-Output "WIN_ACME=kurulu"
+} elseif (Test-Path "C:\\win-acme\\wacs.exe") {
+  Write-Output "WIN_ACME=C:\\win-acme\\wacs.exe"
+} else {
+  Write-Output "WIN_ACME=kurulu_degil (kurulumda otomatik indirilir)"
+}
+if (Get-Module -ListAvailable WebAdministration) {
+  Write-Output "IIS=var"
+} else {
+  Write-Output "IIS=yok"
+}
+"""
+        check_cmd = _ps_encoded_cmd(ps)
+    else:
+        check_cmd = (
+            "echo USER=$(whoami); "
+            "echo HOST=$(hostname); "
+            "OS_ID=$(. /etc/os-release 2>/dev/null && echo \"${ID:-unknown} ${VERSION_ID:-}\" || uname -s); "
+            "echo OS=$OS_ID; "
+            "command -v certbot >/dev/null 2>&1 && echo CERTBOT=$(certbot --version 2>&1 | head -1) || echo CERTBOT=kurulu_degil; "
+            "([ -x \"$HOME/.acme.sh/acme.sh\" ] && echo ACME_SH=kurulu) || (command -v acme.sh >/dev/null 2>&1 && echo ACME_SH=kurulu) || echo ACME_SH=yok; "
+            "command -v nginx >/dev/null 2>&1 && echo NGINX=var || echo NGINX=yok; "
+            "(command -v apache2 >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1) && echo APACHE=var || echo APACHE=yok"
+        )
+    code, out, err = _run_ssh(srv, check_cmd, timeout=20)
     return {
         "ok": code == 0,
         "message": "SSH bağlantısı başarılı!" if code == 0 else f"SSH bağlantı hatası (kod {code})",
@@ -237,31 +263,48 @@ def delete_server_domain(domain_row_id: int) -> bool:
 
 
 def discover_server_domains(server_id: int) -> Dict[str, Any]:
-    """SSH ile sunucudaki Nginx ve Apache config dosyalarından domainleri otomatik keşfeder."""
+    """SSH ile sunucudaki Nginx, Apache veya Windows IIS configlerinden domainleri otomatik keşfeder."""
     with _conn() as conn:
         srv = conn.execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
         if not srv:
             raise ValueError("Sunucu bulunamadı.")
 
-    discover_cmd = (
-        "grep -hE '^[[:space:]]*(server_name|ServerName|ServerAlias)[[:space:]]+' "
-        "/etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf "
-        "/etc/apache2/sites-enabled/*.conf /etc/httpd/conf.d/*.conf 2>/dev/null || true"
-    )
-    code, out, err = _run_ssh(srv, discover_cmd, timeout=20)
-    if code != 0 and not out:
-        return {"ok": False, "found": [], "message": err or "Sunucuya bağlanılamadı."}
-
-    found: List[str] = []
-    for line in out.splitlines():
-        line = line.split("#", 1)[0].replace(";", " ").strip()
-        tokens = line.split()
-        for tok in tokens[1:]:
-            tok = tok.strip().lower().lstrip("*.")
-            if tok in ("_", "localhost") or not SAFE_DOMAIN_RE.match(tok):
-                continue
-            if tok not in found:
+    if srv["webserver"] == "iis":
+        ps = """
+Import-Module WebAdministration -ErrorAction SilentlyContinue
+Get-WebBinding | ForEach-Object {
+  $h = ($_.bindingInformation -split ':')[-1]
+  if ($h -and $h -ne '*') { Write-Output $h }
+} | Sort-Object -Unique
+"""
+        code, out, err = _run_ssh(srv, _ps_encoded_cmd(ps), timeout=25)
+        if code != 0 and not out:
+            return {"ok": False, "found": [], "message": err or "Windows IIS sunucusuna bağlanılamadı."}
+        found: List[str] = []
+        for line in out.splitlines():
+            tok = line.strip().lower().lstrip("*.")
+            if SAFE_DOMAIN_RE.match(tok) and tok not in found:
                 found.append(tok)
+    else:
+        discover_cmd = (
+            "grep -hE '^[[:space:]]*(server_name|ServerName|ServerAlias)[[:space:]]+' "
+            "/etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf "
+            "/etc/apache2/sites-enabled/*.conf /etc/httpd/conf.d/*.conf 2>/dev/null || true"
+        )
+        code, out, err = _run_ssh(srv, discover_cmd, timeout=20)
+        if code != 0 and not out:
+            return {"ok": False, "found": [], "message": err or "Sunucuya bağlanılamadı."}
+
+        found = []
+        for line in out.splitlines():
+            line = line.split("#", 1)[0].replace(";", " ").strip()
+            tokens = line.split()
+            for tok in tokens[1:]:
+                tok = tok.strip().lower().lstrip("*.")
+                if tok in ("_", "localhost") or not SAFE_DOMAIN_RE.match(tok):
+                    continue
+                if tok not in found:
+                    found.append(tok)
 
     if found:
         add_server_domains(server_id, found, source="discovered")
@@ -290,92 +333,132 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
             raise ValueError("Sunucu bulunamadı.")
 
     webserver = srv["webserver"]
-    email = shlex.quote(srv["email"])
+    raw_email = srv["email"]
+    email = shlex.quote(raw_email)
     started_at = datetime.now(timezone.utc).isoformat()
 
-    # Platform bağımsız kurulum scripti:
-    # 1) Root / sudo otomatik algıla
-    # 2) OS + paket yöneticisi (apt / dnf / yum / apk) otomatik algıla
-    # 3) certbot yoksa otomatik kur; kurulamazsa saf shell acme.sh fallback kullan
-    # 4) Web sunucusunu platform bağımsız reload et (systemctl / service / nginx -s / apachectl)
-    cmd_parts = [
-        "set +e",
-        'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
-        'OS_ID="unknown"; [ -f /etc/os-release ] && . /etc/os-release && OS_ID="${ID:-unknown}"',
-        'echo "Algılanan sistem: $OS_ID ($(uname -s))"',
-        'ACME_TOOL=""',
-        'if command -v certbot >/dev/null 2>&1; then',
-        '  ACME_TOOL="certbot"',
-        'else',
-        '  echo "certbot bulunamadı, otomatik kurulum deneniyor..."',
-        f'  WEB="{webserver}"',
-        '  if command -v apt-get >/dev/null 2>&1; then',
-        '    $SUDO apt-get update -qq && $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot '
-        + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
-        '  elif command -v dnf >/dev/null 2>&1; then',
-        '    $SUDO dnf install -y -q certbot '
-        + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
-        '  elif command -v yum >/dev/null 2>&1; then',
-        '    $SUDO yum install -y -q epel-release >/dev/null 2>&1; $SUDO yum install -y -q certbot '
-        + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
-        '  elif command -v apk >/dev/null 2>&1; then',
-        '    $SUDO apk add --no-cache -q certbot '
-        + ("certbot-nginx" if webserver == "nginx" else "certbot-apache" if webserver == "apache" else ""),
-        '  fi',
-        '  if command -v certbot >/dev/null 2>&1; then',
-        '    ACME_TOOL="certbot"',
-        '  else',
-        '    echo "certbot kurulamadı, platform bağımsız acme.sh kuruluyor..."',
-        '    if [ ! -x "$HOME/.acme.sh/acme.sh" ]; then',
-        f'      curl -fsSL https://get.acme.sh | sh -s email={email} >/dev/null 2>&1',
-        '    fi',
-        '    [ -x "$HOME/.acme.sh/acme.sh" ] && ACME_TOOL="acme.sh"',
-        '  fi',
-        'fi',
-        'if [ -z "$ACME_TOOL" ]; then echo "HATA: Ne certbot ne de acme.sh kurulabildi."; exit 127; fi',
-        'echo "Kullanılacak SSL aracı: $ACME_TOOL"',
-        "FAILED=0",
-    ]
+    if webserver == "iis":
+        # Windows Server (IIS) için PowerShell + win-acme (wacs.exe) otomatik kurulumu
+        ps_lines = [
+            "$ErrorActionPreference = 'Continue'",
+            "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
+            "$wacs = $null",
+            "if (Get-Command wacs -ErrorAction SilentlyContinue) { $wacs = (Get-Command wacs).Source }",
+            "elseif (Test-Path 'C:\\win-acme\\wacs.exe') { $wacs = 'C:\\win-acme\\wacs.exe' }",
+            "if (-not $wacs) {",
+            "  Write-Output 'win-acme bulunamadi, GitHub releases uzerinden indiriliyor...'",
+            "  New-Item -ItemType Directory -Force -Path 'C:\\win-acme' | Out-Null",
+            "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/win-acme/win-acme/releases/latest' -Headers @{'User-Agent'='AutoSSL'}",
+            "  $asset = $rel.assets | Where-Object { $_.name -like '*x64.trimmed.zip' } | Select-Object -First 1",
+            "  if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -like '*x64*.zip' } | Select-Object -First 1 }",
+            "  $zipPath = 'C:\\win-acme\\win-acme.zip'",
+            "  Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath",
+            "  Expand-Archive -Path $zipPath -DestinationPath 'C:\\win-acme' -Force",
+            "  Remove-Item $zipPath -Force -ErrorAction SilentlyContinue",
+            "  if (Test-Path 'C:\\win-acme\\wacs.exe') { $wacs = 'C:\\win-acme\\wacs.exe' }",
+            "}",
+            "if (-not $wacs) { Write-Output 'HATA: win-acme indirilemedi.'; exit 127 }",
+            'Write-Output ("Kullanilacak SSL araci: " + $wacs)',
+            "$failed = 0",
+        ]
+        safe_ps_email = raw_email.replace("'", "''")
+        for dom in valid_domains:
+            hosts_arg = dom
+            if include_www and not dom.startswith("www.") and dom.count(".") == 1:
+                hosts_arg = f"{dom},www.{dom}"
+            ps_lines.append(f"Write-Output '=== SSL KURULUMU (IIS): {dom} ==='")
+            ps_lines.append(
+                f"& $wacs --source manual --host '{hosts_arg}' --validation selfhosting "
+                f"--installation iis --emailaddress '{safe_ps_email}' --accepttos --unattended"
+            )
+            ps_lines.append(
+                f"if ($LASTEXITCODE -eq 0) {{ Write-Output 'OK:{dom}' }} else {{ Write-Output 'FAIL:{dom}'; $failed = 1 }}"
+            )
+        ps_lines.append("exit $failed")
+        full_script = _ps_encoded_cmd("\n".join(ps_lines))
+    else:
+        # Linux / POSIX platform bağımsız kurulum scripti:
+        # 1) Root / sudo otomatik algıla
+        # 2) OS + paket yöneticisi (apt / dnf / yum / apk) otomatik algıla
+        # 3) certbot yoksa otomatik kur; kurulamazsa saf shell acme.sh fallback kullan
+        # 4) Web sunucusunu platform bağımsız reload et
+        cmd_parts = [
+            "set +e",
+            'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
+            'OS_ID="unknown"; [ -f /etc/os-release ] && . /etc/os-release && OS_ID="${ID:-unknown}"',
+            'echo "Algılanan sistem: $OS_ID ($(uname -s))"',
+            'ACME_TOOL=""',
+            'if command -v certbot >/dev/null 2>&1; then',
+            '  ACME_TOOL="certbot"',
+            'else',
+            '  echo "certbot bulunamadı, otomatik kurulum deneniyor..."',
+            f'  WEB="{webserver}"',
+            '  if command -v apt-get >/dev/null 2>&1; then',
+            '    $SUDO apt-get update -qq && $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot '
+            + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
+            '  elif command -v dnf >/dev/null 2>&1; then',
+            '    $SUDO dnf install -y -q certbot '
+            + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
+            '  elif command -v yum >/dev/null 2>&1; then',
+            '    $SUDO yum install -y -q epel-release >/dev/null 2>&1; $SUDO yum install -y -q certbot '
+            + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
+            '  elif command -v apk >/dev/null 2>&1; then',
+            '    $SUDO apk add --no-cache -q certbot '
+            + ("certbot-nginx" if webserver == "nginx" else "certbot-apache" if webserver == "apache" else ""),
+            '  fi',
+            '  if command -v certbot >/dev/null 2>&1; then',
+            '    ACME_TOOL="certbot"',
+            '  else',
+            '    echo "certbot kurulamadı, platform bağımsız acme.sh kuruluyor..."',
+            '    if [ ! -x "$HOME/.acme.sh/acme.sh" ]; then',
+            f'      curl -fsSL https://get.acme.sh | sh -s email={email} >/dev/null 2>&1',
+            '    fi',
+            '    [ -x "$HOME/.acme.sh/acme.sh" ] && ACME_TOOL="acme.sh"',
+            '  fi',
+            'fi',
+            'if [ -z "$ACME_TOOL" ]; then echo "HATA: Ne certbot ne de acme.sh kurulabildi."; exit 127; fi',
+            'echo "Kullanılacak SSL aracı: $ACME_TOOL"',
+            "FAILED=0",
+        ]
 
-    for dom in valid_domains:
-        d_flags = f"-d {shlex.quote(dom)}"
-        if include_www and not dom.startswith("www.") and dom.count(".") == 1:
-            d_flags += f" -d {shlex.quote('www.' + dom)}"
+        for dom in valid_domains:
+            d_flags = f"-d {shlex.quote(dom)}"
+            if include_www and not dom.startswith("www.") and dom.count(".") == 1:
+                d_flags += f" -d {shlex.quote('www.' + dom)}"
+
+            if webserver == "nginx":
+                certbot_cmd = f"$SUDO certbot --nginx {d_flags} --non-interactive --agree-tos -m {email} --redirect"
+                acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --nginx {d_flags} --server letsencrypt'
+            elif webserver == "apache":
+                certbot_cmd = f"$SUDO certbot --apache {d_flags} --non-interactive --agree-tos -m {email} --redirect"
+                acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --apache {d_flags} --server letsencrypt'
+            else:
+                certbot_cmd = f"$SUDO certbot certonly --standalone {d_flags} --non-interactive --agree-tos -m {email}"
+                acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --standalone {d_flags} --server letsencrypt'
+
+            cmd_parts.append(f"echo '=== SSL KURULUMU: {dom} ==='")
+            cmd_parts.append(
+                f'if [ "$ACME_TOOL" = "certbot" ]; then {certbot_cmd}; else {acme_cmd}; fi; '
+                f'if [ $? -eq 0 ]; then echo "OK:{dom}"; else echo "FAIL:{dom}"; FAILED=1; fi'
+            )
 
         if webserver == "nginx":
-            certbot_cmd = f"$SUDO certbot --nginx {d_flags} --non-interactive --agree-tos -m {email} --redirect"
-            acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --nginx {d_flags} --server letsencrypt'
+            cmd_parts.append(
+                "$SUDO nginx -t && ("
+                "$SUDO systemctl reload nginx 2>/dev/null || "
+                "$SUDO service nginx reload 2>/dev/null || "
+                "$SUDO nginx -s reload 2>/dev/null || true)"
+            )
         elif webserver == "apache":
-            certbot_cmd = f"$SUDO certbot --apache {d_flags} --non-interactive --agree-tos -m {email} --redirect"
-            acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --apache {d_flags} --server letsencrypt'
-        else:
-            certbot_cmd = f"$SUDO certbot certonly --standalone {d_flags} --non-interactive --agree-tos -m {email}"
-            acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --standalone {d_flags} --server letsencrypt'
+            cmd_parts.append(
+                "$SUDO systemctl reload apache2 2>/dev/null || "
+                "$SUDO systemctl reload httpd 2>/dev/null || "
+                "$SUDO service apache2 reload 2>/dev/null || "
+                "$SUDO apachectl graceful 2>/dev/null || true"
+            )
 
-        cmd_parts.append(f"echo '=== SSL KURULUMU: {dom} ==='")
-        cmd_parts.append(
-            f'if [ "$ACME_TOOL" = "certbot" ]; then {certbot_cmd}; else {acme_cmd}; fi; '
-            f'if [ $? -eq 0 ]; then echo "OK:{dom}"; else echo "FAIL:{dom}"; FAILED=1; fi'
-        )
-
-    # Platform bağımsız web sunucusu reload
-    if webserver == "nginx":
-        cmd_parts.append(
-            "$SUDO nginx -t && ("
-            "$SUDO systemctl reload nginx 2>/dev/null || "
-            "$SUDO service nginx reload 2>/dev/null || "
-            "$SUDO nginx -s reload 2>/dev/null || true)"
-        )
-    elif webserver == "apache":
-        cmd_parts.append(
-            "$SUDO systemctl reload apache2 2>/dev/null || "
-            "$SUDO systemctl reload httpd 2>/dev/null || "
-            "$SUDO service apache2 reload 2>/dev/null || "
-            "$SUDO apachectl graceful 2>/dev/null || true"
-        )
-
-    cmd_parts.append("exit $FAILED")
-    full_script = "\n".join(cmd_parts)
+        cmd_parts.append("exit $FAILED")
+        full_script = "\n".join(cmd_parts)
 
     code, out, err = _run_ssh(srv, full_script, timeout=max(120, len(valid_domains) * 45))
     finished_at = datetime.now(timezone.utc).isoformat()
