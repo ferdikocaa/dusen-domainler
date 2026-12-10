@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Düşen Değerli Domainler</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="text-slate-100 antialiased selection:bg-amber-500/30">
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
+    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+      <div class="flex items-center gap-3">
+        <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg shadow-amber-500/20">
+          <svg class="h-6 w-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-semibold tracking-tight text-white">Düşen Değerli Domainler</h1>
+          <p class="text-xs text-slate-400">Süresi biten, yenilenmeyen ve 0 teklifli fırsat domainleri</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-how-to-buy" type="button"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300">
+          Nasıl Alınır?
+        </button>
+        <a href="https://github.com/ferdikocaa/dusen-domainler/issues/new" target="_blank" rel="noopener"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25">
+          Öneri / Tavsiye Ver
+        </a>
+        <a href="https://github.com/ferdikocaa/dusen-domainler" target="_blank" rel="noopener"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white">
+          GitHub
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2"></div>
+
+    <!-- Nasıl Alınır Rehberi -->
+    <section id="how-to-buy-panel" class="hidden glass-card rounded-2xl border-emerald-500/30 p-5 text-xs">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+        <h2 class="text-sm font-semibold text-emerald-300">Düşen Domain Nasıl Alınır / Nereden Teklif Verilir?</h2>
+        <button id="close-how-to-buy" type="button" class="text-slate-400 hover:text-white text-base leading-none">&times;</button>
+      </div>
+      <div class="mt-3.5 grid grid-cols-1 gap-4 md:grid-cols-3 text-slate-300">
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
+          <div class="font-semibold text-white">1. Dynadot (Expired Auctions)</div>
+          <p class="text-slate-400 leading-relaxed">
+            Satırdaki <strong class="text-emerald-300">Dynadot Teklif Ver</strong> butonuna tıkladığınızda doğrudan açık artırma sayfası açılır.
+            <strong>0 teklifli</strong> domainlerde taban fiyattan ($1–$8) ilk teklifi verin; bitiş saatine kadar başka teklif gelmezse domain (+1 yıllık yenileme ücretiyle) hesabınıza geçer.
+          </p>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
+          <div class="font-semibold text-white">2. Park.io (Backorder)</div>
+          <p class="text-slate-400 leading-relaxed">
+            <code>.io</code>, <code>.co</code>, <code>.ai</code>, <code>.me</code>, <code>.gg</code> uzantıları için <strong class="text-cyan-300">Park.io Backorder</strong> linkinden ücretsiz sıraya girin.
+            Domain yakalanırsa ödeme alınır; birden fazla talep varsa kısa açık artırma yapılır.
+          </p>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
+          <div class="font-semibold text-white">3. Alım Öncesi Kontrol</div>
+          <p class="text-slate-400 leading-relaxed">
+            Teklif vermeden önce satırdaki <strong class="text-indigo-300">Google</strong> ve <strong class="text-amber-300">Wayback</strong> linklerinden marka çakışması ve spam geçmişi olup olmadığını mutlaka kontrol edin.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Anlık Domain Sorgula -->
+    <section class="glass-card rounded-2xl p-5">
+      <form id="check-domain-form" class="flex flex-col gap-3 sm:flex-row">
+        <div class="relative flex-1">
+          <input id="input-check-domain" type="text" required
+            placeholder="Tekil domain sorgula (boşta mı, ne zaman bitiyor — RDAP) örn: example.com"
+            class="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 py-2.5 px-4 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20" />
+        </div>
+        <button id="btn-check-domain" type="submit"
+          class="inline-flex items-center justify-center rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50">
+          Sorgula
+        </button>
+      </form>
+      <div id="check-result" class="mt-4 hidden"></div>
+    </section>
+
+    <!-- Filtreler -->
+    <section class="glass-card rounded-2xl p-4">
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+        <input id="drop-search" type="text" placeholder="Listede kelime ara (örn: ai, pay, cloud)..."
+          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none lg:col-span-2" />
+
+        <select id="drop-tld"
+          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
+          <option value="">Tüm Uzantılar</option>
+          <option value="com">.com</option>
+          <option value="ai">.ai</option>
+          <option value="io">.io</option>
+          <option value="co">.co</option>
+          <option value="net">.net</option>
+          <option value="org">.org</option>
+          <option value="cc">.cc</option>
+          <option value="me">.me</option>
+        </select>
+
+        <select id="drop-min-score"
+          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
+          <option value="0">Tüm Skorlar</option>
+          <option value="60">Skor 60+</option>
+          <option value="75" selected>Skor 75+ (Yüksek)</option>
+          <option value="85">Skor 85+ (Premium)</option>
+        </select>
+
+        <select id="drop-max-len"
+          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
+          <option value="0">Tüm Uzunluklar</option>
+          <option value="5">Çok Kısa (≤5 harf)</option>
+          <option value="8">Kısa (≤8 harf)</option>
+          <option value="12">Orta (≤12 harf)</option>
+        </select>
+
+        <select id="drop-sort"
+          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
+          <option value="score">Sırala: Fırsat Skoru</option>
+          <option value="tld_count">Sırala: TLD Yaygınlığı</option>
+          <option value="appraisal">Sırala: Değerleme ($)</option>
+          <option value="shortest">Sırala: En Kısa</option>
+          <option value="age">Sırala: En Yaşlı</option>
+        </select>
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 select-none">
+            <input id="drop-no-bids" type="checkbox" checked class="h-3.5 w-3.5 rounded border-emerald-500 bg-slate-900 text-emerald-500" />
+            Sadece Teklif Verilmemiş (0 Teklif) Fırsatlar
+          </label>
+          <span id="drop-summary">Yükleniyor...</span>
+        </div>
+        <span id="drop-updated-at">Liste her 6 saatte bir otomatik güncellenir</span>
+      </div>
+    </section>
+
+    <!-- Tablo -->
+    <section id="dropping-container" class="glass-card rounded-2xl overflow-hidden">
+      <div class="p-12 text-center text-sm text-slate-400">Yükleniyor...</div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+name: Update Dropping Domains
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch latest dropping domains
+        run: python scripts/build_static_data.py
+
+      - name: Commit updated data
+        run: |
+          git config user.name "ferdikocaa"
+          git config user.email "ferdikocaa@users.noreply.github.com"
+          git add docs/data/domains.json
+          git diff --staged --quiet || git commit -m "Update dropping domains data"
+          git push

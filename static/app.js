@@ -1,0 +1,363 @@
+const dropState = {
+  items: [],
+  analyzingIds: new Set(),
+};
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showToast(message, type = "info") {
+  const container = document.getElementById("toast-container");
+  const el = document.createElement("div");
+  const colors = {
+    info: "border-indigo-500/40 bg-slate-900/95 text-slate-100",
+    success: "border-emerald-500/40 bg-emerald-950/95 text-emerald-100",
+    error: "border-rose-500/40 bg-rose-950/95 text-rose-100",
+  };
+  el.className = `rounded-xl border px-4 py-2.5 text-xs font-medium shadow-xl backdrop-blur-md transition ${colors[type] || colors.info}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    setTimeout(() => el.remove(), 250);
+  }, 3000);
+}
+
+function scoreBadge(score) {
+  let cls = "bg-slate-800 text-slate-300 border-slate-700";
+  if (score >= 85) cls = "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+  else if (score >= 70) cls = "bg-cyan-500/20 text-cyan-300 border-cyan-500/40";
+  else if (score >= 55) cls = "bg-amber-500/20 text-amber-300 border-amber-500/40";
+  return `<span class="inline-flex items-center justify-center rounded-lg border px-2.5 py-1 text-xs font-bold ${cls}">${score}/100</span>`;
+}
+
+function getBuyInfo(item) {
+  const enc = encodeURIComponent(item.name);
+  if (item.source === "parkio") {
+    return {
+      url: `https://park.io/domains/view/${enc}`,
+      label: "Park.io Backorder",
+      platform: "Park.io",
+      hint: "Ücretsiz backorder sırasına girilir, yakalanırsa ödenir",
+      cls: "border-cyan-500/40 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25",
+    };
+  }
+  return {
+    url: `https://www.dynadot.com/market/auction/${enc}`,
+    label: item.bids === 0 || item.bids === null ? "Dynadot Teklif Ver" : "Dynadot Açık Artırma",
+    platform: "Dynadot",
+    hint: "Dynadot açık artırma sayfasından teklif verilir",
+    cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25",
+  };
+}
+
+function renderDroppingDomains() {
+  const container = document.getElementById("dropping-container");
+  const summary = document.getElementById("drop-summary");
+  summary.textContent = `${dropState.items.length} değerli düşen domain listeleniyor`;
+
+  if (dropState.items.length === 0) {
+    container.innerHTML = `
+      <div class="p-12 text-center text-sm text-slate-400">
+        Filtrelere uygun domain bulunamadı. Listeyi tazelemek için <strong>Listeyi Güncelle</strong> butonuna tıklayın.
+      </div>`;
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-800/80 text-left text-xs">
+        <thead class="bg-slate-900/90 text-[11px] uppercase tracking-wider text-slate-400">
+          <tr>
+            <th class="px-4 py-3">Domain &amp; Neden Değerli?</th>
+            <th class="px-4 py-3">Fırsat Skoru</th>
+            <th class="px-4 py-3">Aranma / Talep Sinyalleri</th>
+            <th class="px-4 py-3">Düşüş / Bitiş</th>
+            <th class="px-4 py-3 text-right">Analiz &amp; Satın Alma</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/60 bg-slate-950/30">
+          ${dropState.items
+            .map((item) => {
+              const isAnalyzing = dropState.analyzingIds.has(item.id);
+              const reasonsHtml = (item.score_reasons || [])
+                .map(
+                  (r) =>
+                    `<span class="inline-block rounded bg-slate-900 border border-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">${escapeHtml(r)}</span>`
+                )
+                .join(" ");
+
+              const signals = [];
+              if (item.bids === 0 || item.bids === null) {
+                signals.push(`<span class="rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-emerald-300 font-semibold">0 teklif${item.bid_price ? " • " + escapeHtml(item.bid_price) : ""}</span>`);
+              } else {
+                signals.push(`<span class="text-amber-300">${item.bids} teklif (${escapeHtml(item.bid_price || "")})</span>`);
+              }
+              if (item.tld_count) signals.push(`<span class="text-cyan-300 font-medium">${item.tld_count} TLD</span>`);
+              if (item.appraisal_usd) signals.push(`<span class="text-emerald-300 font-medium">$${item.appraisal_usd.toLocaleString("en-US")}</span>`);
+              if (item.age_years) signals.push(`<span class="text-slate-300">${item.age_years} yıl</span>`);
+              if (item.backlinks) signals.push(`<span class="text-indigo-300">${item.backlinks} link</span>`);
+
+              const analysisHtml = item.analyzed_at
+                ? `<div class="mt-2 rounded-lg border border-indigo-500/25 bg-indigo-950/25 p-2.5 space-y-1.5">
+                    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span class="font-semibold text-indigo-300">Google Önerileri (${item.google_suggest_count || 0}):</span>
+                      ${
+                        (item.google_suggestions || []).length
+                          ? item.google_suggestions
+                              .slice(0, 8)
+                              .map((s) => `<span class="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] text-indigo-200">${escapeHtml(s)}</span>`)
+                              .join("")
+                          : `<span class="text-slate-500">Öneri bulunamadı</span>`
+                      }
+                    </div>
+                    <div class="text-[11px] text-slate-400">
+                      Wayback Geçmişi:
+                      ${
+                        item.wayback_available && item.wayback_url
+                          ? `<a href="${escapeHtml(item.wayback_url)}" target="_blank" rel="noopener" class="text-emerald-400 underline hover:text-emerald-300">Arşiv Mevcut (Görüntüle)</a>`
+                          : `<span class="text-slate-500">Kayıt yok</span>`
+                      }
+                    </div>
+                  </div>`
+                : "";
+
+              return `
+              <tr class="hover:bg-slate-900/50 transition align-top">
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="copyText('${escapeHtml(item.name)}')" title="Kopyala"
+                      class="text-sm font-semibold text-white hover:text-amber-300 transition">${escapeHtml(item.name)}</button>
+                    <span class="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[10px] uppercase text-slate-400">${escapeHtml(item.source)}</span>
+                    <span class="text-[10px] text-slate-500">${item.length} harf</span>
+                  </div>
+                  <div class="mt-1.5 flex flex-wrap gap-1">${reasonsHtml}</div>
+                  ${analysisHtml}
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap">
+                  ${scoreBadge(item.value_score)}
+                </td>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap gap-x-2.5 gap-y-1 text-[11px]">
+                    ${signals.length ? signals.join('<span class="text-slate-700">•</span>') : '<span class="text-slate-500">-</span>'}
+                  </div>
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap text-slate-300">
+                  ${escapeHtml(item.drop_date || "-")}
+                </td>
+                <td class="px-4 py-3 whitespace-nowrap text-right">
+                  <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
+                    <button onclick="analyzeDropping(${item.id})" ${isAnalyzing ? "disabled" : ""}
+                      class="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50 transition">
+                      ${isAnalyzing ? "Analiz..." : "Google & Wayback"}
+                    </button>
+                    ${(() => {
+                      const b = getBuyInfo(item);
+                      return `<a href="${b.url}" target="_blank" rel="noopener" title="${escapeHtml(b.hint)}"
+                        class="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${b.cls}">
+                        ${escapeHtml(b.label)}
+                        <svg class="h-3 w-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
+                      </a>`;
+                    })()}
+                  </div>
+                </td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+window.copyText = function (text) {
+  navigator.clipboard?.writeText(text);
+  showToast(`${text} kopyalandı.`, "info");
+};
+
+async function fetchDroppingDomains(autoRefreshIfEmpty = false) {
+  const params = new URLSearchParams();
+  const q = document.getElementById("drop-search").value.trim();
+  const tld = document.getElementById("drop-tld").value;
+  const minScore = document.getElementById("drop-min-score").value;
+  const maxLen = document.getElementById("drop-max-len").value;
+  const sort = document.getElementById("drop-sort").value;
+  const noBids = document.getElementById("drop-no-bids").checked;
+
+  if (q) params.set("q", q);
+  if (tld) params.set("tld", tld);
+  if (minScore && minScore !== "0") params.set("min_score", minScore);
+  if (maxLen && maxLen !== "0") params.set("max_length", maxLen);
+  if (noBids) params.set("no_bids", "1");
+  if (sort) params.set("sort", sort);
+
+  try {
+    const res = await fetch(`/api/dropping?${params.toString()}`);
+    if (!res.ok) return;
+    dropState.items = await res.json();
+
+    if (autoRefreshIfEmpty && dropState.items.length === 0 && !q && !tld && minScore === "0" && maxLen === "0") {
+      await refreshDroppingFeed();
+      return;
+    }
+    renderDroppingDomains();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function refreshDroppingFeed() {
+  const btn = document.getElementById("btn-refresh-dropping");
+  const icon = document.getElementById("icon-refresh-dropping");
+  btn.disabled = true;
+  icon.classList.add("animate-spin-fast");
+  document.getElementById("dropping-container").innerHTML = `
+    <div class="p-12 text-center text-sm text-slate-300">
+      Dynadot ve Park.io kaynaklarından düşen değerli domainler güncelleniyor...
+    </div>`;
+  try {
+    const res = await fetch("/api/dropping/refresh", { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      showToast(`${data.count} değerli düşen domain güncellendi!`, "success");
+      await fetchDroppingDomains(false);
+    } else {
+      showToast("Liste güncellenemedi.", "error");
+    }
+  } catch {
+    showToast("Sunucu bağlantı hatası.", "error");
+  } finally {
+    btn.disabled = false;
+    icon.classList.remove("animate-spin-fast");
+  }
+}
+
+window.analyzeDropping = async function (id) {
+  dropState.analyzingIds.add(id);
+  renderDroppingDomains();
+  try {
+    const res = await fetch(`/api/dropping/${id}/analyze`, { method: "POST" });
+    if (res.ok) {
+      const updated = await res.json();
+      const idx = dropState.items.findIndex((x) => x.id === id);
+      if (idx !== -1) dropState.items[idx] = updated;
+      showToast(`${updated.name} için Google & Wayback analizi tamamlandı.`, "success");
+    } else {
+      showToast("Analiz başarısız oldu.", "error");
+    }
+  } catch {
+    showToast("Analiz sırasında hata oluştu.", "error");
+  } finally {
+    dropState.analyzingIds.delete(id);
+    renderDroppingDomains();
+  }
+};
+
+// Tekil Domain Sorgula
+document.getElementById("check-domain-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("input-check-domain");
+  const btn = document.getElementById("btn-check-domain");
+  const box = document.getElementById("check-result");
+  const domain = input.value.trim();
+  if (!domain) return;
+
+  btn.disabled = true;
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-xs text-slate-300">Sorgulanıyor (RDAP + Google Suggest + Wayback)...</div>`;
+
+  try {
+    const res = await fetch(`/api/check?domain=${encodeURIComponent(domain)}`);
+    const d = await res.json();
+    if (!res.ok) {
+      box.innerHTML = `<div class="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">${escapeHtml(d.detail || "Sorgulama başarısız.")}</div>`;
+      return;
+    }
+
+    const statusColors = {
+      available: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
+      pending_delete: "bg-rose-500/20 text-rose-300 border-rose-500/40",
+      expiring_soon: "bg-amber-500/20 text-amber-300 border-amber-500/40",
+      active: "bg-slate-800 text-slate-300 border-slate-700",
+      unknown: "bg-slate-800 text-slate-400 border-slate-700",
+    };
+
+    box.innerHTML = `
+      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <span class="text-base font-bold text-white">${escapeHtml(d.domain)}</span>
+            <span class="rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusColors[d.status] || statusColors.unknown}">${escapeHtml(d.status_label)}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-slate-400">Fırsat Skoru:</span>
+            ${scoreBadge(d.value_score)}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-x-5 gap-y-1 text-slate-400">
+          ${d.expires_at ? `<span>Bitiş Tarihi: <strong class="text-slate-200">${escapeHtml(d.expires_at)}</strong></span>` : ""}
+          ${d.registrar ? `<span>Registrar: <strong class="text-slate-200">${escapeHtml(d.registrar)}</strong></span>` : ""}
+          <span>Wayback: ${d.wayback_available && d.wayback_url ? `<a href="${escapeHtml(d.wayback_url)}" target="_blank" class="text-emerald-400 underline">Arşiv Var</a>` : `<span class="text-slate-500">Yok</span>`}</span>
+        </div>
+
+        ${
+          d.score_reasons && d.score_reasons.length
+            ? `<div class="flex flex-wrap gap-1.5">${d.score_reasons.map((r) => `<span class="rounded bg-slate-900 border border-slate-800 px-2 py-0.5 text-[11px] text-slate-300">${escapeHtml(r)}</span>`).join("")}</div>`
+            : ""
+        }
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-semibold text-indigo-300">Google Önerileri (${(d.google_suggestions || []).length}):</span>
+          ${
+            (d.google_suggestions || []).length
+              ? d.google_suggestions.map((s) => `<span class="rounded bg-indigo-500/15 px-2 py-0.5 text-[11px] text-indigo-200">${escapeHtml(s)}</span>`).join("")
+              : `<span class="text-slate-500">Öneri bulunamadı</span>`
+          }
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-2.5">
+          <span class="text-slate-400">Nereden Alınır:</span>
+          ${
+            d.status === "available"
+              ? `<a href="https://www.dynadot.com/domain/search?domain=${encodeURIComponent(d.domain)}" target="_blank" rel="noopener" class="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25">Dynadot'ta Kayıt Et ↗</a>
+                 <a href="https://www.namecheap.com/domains/registration/results/?domain=${encodeURIComponent(d.domain)}" target="_blank" rel="noopener" class="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/25">Namecheap'te Kayıt Et ↗</a>`
+              : `<a href="https://www.dynadot.com/market/auction/${encodeURIComponent(d.domain)}" target="_blank" rel="noopener" class="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25">Dynadot Açık Artırma / Backorder ↗</a>
+                 <a href="https://www.dropcatch.com/domain/${encodeURIComponent(d.domain)}" target="_blank" rel="noopener" class="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25">DropCatch Backorder ↗</a>`
+          }
+        </div>
+      </div>`;
+  } catch {
+    box.innerHTML = `<div class="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-xs text-rose-200">Sunucu bağlantı hatası.</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// Event listeners
+document.getElementById("btn-how-to-buy").addEventListener("click", () => {
+  document.getElementById("how-to-buy-panel").classList.toggle("hidden");
+});
+document.getElementById("close-how-to-buy").addEventListener("click", () => {
+  document.getElementById("how-to-buy-panel").classList.add("hidden");
+});
+document.getElementById("btn-refresh-dropping").addEventListener("click", refreshDroppingFeed);
+
+let dropSearchTimer = null;
+document.getElementById("drop-search").addEventListener("input", () => {
+  clearTimeout(dropSearchTimer);
+  dropSearchTimer = setTimeout(() => fetchDroppingDomains(false), 250);
+});
+document.getElementById("drop-tld").addEventListener("change", () => fetchDroppingDomains(false));
+document.getElementById("drop-min-score").addEventListener("change", () => fetchDroppingDomains(false));
+document.getElementById("drop-max-len").addEventListener("change", () => fetchDroppingDomains(false));
+document.getElementById("drop-sort").addEventListener("change", () => fetchDroppingDomains(false));
+document.getElementById("drop-no-bids").addEventListener("change", () => fetchDroppingDomains(false));
+
+// İlk yükleme
+fetchDroppingDomains(true);
