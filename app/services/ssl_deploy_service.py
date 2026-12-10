@@ -60,12 +60,21 @@ def init_ssl_tables() -> None:
             conn.execute("ALTER TABLE servers ADD COLUMN ssl_mode TEXT DEFAULT 'offline_ca' NOT NULL")
         if "acme_url" not in cols:
             conn.execute("ALTER TABLE servers ADD COLUMN acme_url TEXT")
+        if "cert_path" not in cols:
+            conn.execute("ALTER TABLE servers ADD COLUMN cert_path TEXT")
+        if "cert_key_path" not in cols:
+            conn.execute("ALTER TABLE servers ADD COLUMN cert_key_path TEXT")
+        if "cert_thumbprint" not in cols:
+            conn.execute("ALTER TABLE servers ADD COLUMN cert_thumbprint TEXT")
+        if "copy_local_cert" not in cols:
+            conn.execute("ALTER TABLE servers ADD COLUMN copy_local_cert INTEGER DEFAULT 0")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS server_domains (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 server_id INTEGER NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
                 domain TEXT NOT NULL,
+                target_url TEXT,
                 source TEXT DEFAULT 'manual',
                 ssl_status TEXT DEFAULT 'pending',
                 last_result TEXT,
@@ -74,6 +83,9 @@ def init_ssl_tables() -> None:
             )
             """
         )
+        dcols = [r[1] for r in conn.execute("PRAGMA table_info(server_domains)").fetchall()]
+        if "target_url" not in dcols:
+            conn.execute("ALTER TABLE server_domains ADD COLUMN target_url TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ssl_deploy_logs (
@@ -108,6 +120,28 @@ def _build_ssh_cmd(server: sqlite3.Row, remote_cmd: str) -> List[str]:
     cmd.append(f"{server['username']}@{server['host']}")
     cmd.append(remote_cmd)
     return cmd
+
+
+def _run_scp(server: sqlite3.Row, local_file: str, remote_path: str, timeout: int = 30) -> Tuple[int, str, str]:
+    src = str(Path(local_file).expanduser())
+    if not Path(src).exists():
+        return -1, "", f"Yerel sertifika dosyası bulunamadı: {src}"
+    cmd = [
+        "scp",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "ConnectTimeout=10",
+        "-P", str(server["port"] or 22),
+    ]
+    key_path = (server["key_path"] or "").strip()
+    if key_path:
+        cmd.extend(["-i", str(Path(key_path).expanduser())])
+    cmd.extend([src, f"{server['username']}@{server['host']}:{remote_path}"])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    except Exception as e:
+        return -1, "", str(e)
 
 
 def _run_ssh(server: sqlite3.Row, remote_cmd: str, timeout: int = 120) -> Tuple[int, str, str]:
@@ -166,6 +200,10 @@ def list_servers() -> List[Dict[str, Any]]:
                 "webserver": s["webserver"],
                 "ssl_mode": s["ssl_mode"] or "offline_ca",
                 "acme_url": s["acme_url"],
+                "cert_path": s["cert_path"],
+                "cert_key_path": s["cert_key_path"],
+                "cert_thumbprint": s["cert_thumbprint"],
+                "copy_local_cert": bool(s["copy_local_cert"]),
                 "email": s["email"],
                 "created_at": s["created_at"],
                 "domains": [dict(d) for d in doms],
@@ -182,16 +220,25 @@ def create_server(payload: Dict[str, Any]) -> Dict[str, Any]:
     webserver = (payload.get("webserver") or "nginx").strip().lower()
     ssl_mode = (payload.get("ssl_mode") or "offline_ca").strip().lower()
     acme_url = (payload.get("acme_url") or "").strip() or None
+    cert_path = (payload.get("cert_path") or "").strip() or None
+    cert_key_path = (payload.get("cert_key_path") or "").strip() or None
+    cert_thumbprint = (payload.get("cert_thumbprint") or "").strip() or None
+    copy_local_cert = 1 if payload.get("copy_local_cert") else 0
     email = (payload.get("email") or "admin@local.internal").strip()
 
     if not name or not host or not username:
         raise ValueError("Sunucu adı, host/IP ve kullanıcı adı zorunludur.")
     if webserver not in ("nginx", "apache", "standalone", "iis"):
         raise ValueError("Web sunucusu nginx, apache, standalone veya iis olmalıdır.")
-    if ssl_mode not in ("offline_ca", "internal_acme", "online_le"):
-        raise ValueError("SSL modu offline_ca, internal_acme veya online_le olmalıdır.")
+    if ssl_mode not in ("offline_ca", "existing_cert", "internal_acme", "online_le"):
+        raise ValueError("Geçersiz SSL modu.")
     if ssl_mode == "internal_acme" and not acme_url:
         raise ValueError("Kurum içi ACME modu için ACME sunucu URL'si gereklidir.")
+    if ssl_mode == "existing_cert":
+        if webserver == "iis" and not (cert_thumbprint or cert_path):
+            raise ValueError("Windows IIS mevcut sertifika modu için Thumbprint veya PFX dosya yolu girin.")
+        if webserver != "iis" and not (cert_path and cert_key_path):
+            raise ValueError("Mevcut sertifika modu için sertifika (.crt/.pem) ve anahtar (.key) yollarını girin.")
     if not SAFE_EMAIL_RE.match(email):
         raise ValueError("Geçerli bir e-posta adresi girin.")
 
@@ -200,10 +247,15 @@ def create_server(payload: Dict[str, Any]) -> Dict[str, Any]:
         try:
             cur = conn.execute(
                 """
-                INSERT INTO servers (name, host, port, username, key_path, webserver, ssl_mode, acme_url, email, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO servers
+                (name, host, port, username, key_path, webserver, ssl_mode, acme_url,
+                 cert_path, cert_key_path, cert_thumbprint, copy_local_cert, email, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (name, host, port, username, key_path, webserver, ssl_mode, acme_url, email, now),
+                (
+                    name, host, port, username, key_path, webserver, ssl_mode, acme_url,
+                    cert_path, cert_key_path, cert_thumbprint, copy_local_cert, email, now,
+                ),
             )
             conn.commit()
             sid = cur.lastrowid
@@ -211,7 +263,7 @@ def create_server(payload: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError("Bu isimde bir sunucu zaten kayıtlı.")
 
         row = conn.execute("SELECT * FROM servers WHERE id = ?", (sid,)).fetchone()
-        return {**dict(row), "domains": []}
+        return {**dict(row), "copy_local_cert": bool(row["copy_local_cert"]), "domains": []}
 
 
 def delete_server(server_id: int) -> bool:
@@ -271,7 +323,15 @@ if (Get-Module -ListAvailable WebAdministration) {
     }
 
 
-def add_server_domains(server_id: int, raw_domains: List[str], source: str = "manual") -> List[Dict[str, Any]]:
+SAFE_TARGET_URL_RE = re.compile(r"^https?://[a-zA-Z0-9._:-]+(/[^\s\"';]*)?$")
+
+
+def add_server_domains(
+    server_id: int,
+    raw_domains: List[str],
+    source: str = "manual",
+    target_url: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     cleaned: List[str] = []
     for d in raw_domains:
         val = d.strip().lower().replace("https://", "").replace("http://", "").split("/")[0].strip(".")
@@ -281,6 +341,10 @@ def add_server_domains(server_id: int, raw_domains: List[str], source: str = "ma
     if not cleaned:
         raise ValueError("Geçerli en az bir domain girin.")
 
+    clean_target = (target_url or "").strip() or None
+    if clean_target and not SAFE_TARGET_URL_RE.match(clean_target):
+        raise ValueError("Geçersiz hedef yönlendirme URL'si (örn: http://10.0.1.20:8080).")
+
     with _conn() as conn:
         srv = conn.execute("SELECT id FROM servers WHERE id = ?", (server_id,)).fetchone()
         if not srv:
@@ -288,10 +352,12 @@ def add_server_domains(server_id: int, raw_domains: List[str], source: str = "ma
         for dom in cleaned:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO server_domains (server_id, domain, source, ssl_status)
-                VALUES (?, ?, ?, 'pending')
+                INSERT INTO server_domains (server_id, domain, target_url, source, ssl_status)
+                VALUES (?, ?, ?, ?, 'pending')
+                ON CONFLICT(server_id, domain) DO UPDATE SET
+                    target_url = COALESCE(excluded.target_url, server_domains.target_url)
                 """,
-                (server_id, dom, source),
+                (server_id, dom, clean_target, source),
             )
         conn.commit()
         rows = conn.execute(
@@ -299,6 +365,22 @@ def add_server_domains(server_id: int, raw_domains: List[str], source: str = "ma
             (server_id,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def update_server_domain_target(domain_row_id: int, target_url: Optional[str]) -> Optional[Dict[str, Any]]:
+    clean_target = (target_url or "").strip() or None
+    if clean_target and not SAFE_TARGET_URL_RE.match(clean_target):
+        raise ValueError("Geçersiz hedef yönlendirme URL'si (örn: http://10.0.1.20:8080).")
+    with _conn() as conn:
+        cur = conn.execute(
+            "UPDATE server_domains SET target_url = ? WHERE id = ?",
+            (clean_target, domain_row_id),
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute("SELECT * FROM server_domains WHERE id = ?", (domain_row_id,)).fetchone()
+        return dict(row)
 
 
 def delete_server_domain(domain_row_id: int) -> bool:
@@ -362,8 +444,73 @@ Get-WebBinding | ForEach-Object {
     }
 
 
+def _nginx_vhost_snippet(dom: str, server_names: str, cert_file: str, key_file: str, target_url: Optional[str]) -> str:
+    if target_url:
+        loc_block = (
+            f"    location / {{\n"
+            f"        proxy_pass {target_url};\n"
+            f"        proxy_http_version 1.1;\n"
+            f"        proxy_set_header Host $host;\n"
+            f"        proxy_set_header X-Real-IP $remote_addr;\n"
+            f"        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+            f"        proxy_set_header X-Forwarded-Proto $scheme;\n"
+            f"        proxy_set_header Upgrade $http_upgrade;\n"
+            f"        proxy_set_header Connection 'upgrade';\n"
+            f"    }}\n"
+        )
+    else:
+        loc_block = (
+            f"    root /var/www/{dom};\n"
+            f"    index index.html index.htm;\n"
+            f"    location / {{ try_files $uri $uri/ =404; }}\n"
+        )
+
+    return (
+        f"server {{\n"
+        f"    listen 80;\n"
+        f"    server_name {server_names};\n"
+        f"    return 301 https://$host$request_uri;\n"
+        f"}}\n"
+        f"server {{\n"
+        f"    listen 443 ssl;\n"
+        f"    server_name {server_names};\n"
+        f"    ssl_certificate {cert_file};\n"
+        f"    ssl_certificate_key {key_file};\n"
+        f"    ssl_protocols TLSv1.2 TLSv1.3;\n"
+        f"{loc_block}"
+        f"}}\n"
+    )
+
+
+def _apache_vhost_snippet(dom: str, alias_line: str, cert_file: str, key_file: str, target_url: Optional[str]) -> str:
+    if target_url:
+        proxy_block = (
+            f"    ProxyPreserveHost On\n"
+            f"    ProxyPass / {target_url}/\n"
+            f"    ProxyPassReverse / {target_url}/\n"
+        )
+    else:
+        proxy_block = f"    DocumentRoot /var/www/{dom}\n"
+
+    return (
+        f"<VirtualHost *:80>\n"
+        f"    ServerName {dom}\n"
+        f"{alias_line}"
+        f"    Redirect permanent / https://{dom}/\n"
+        f"</VirtualHost>\n"
+        f"<VirtualHost *:443>\n"
+        f"    ServerName {dom}\n"
+        f"{alias_line}"
+        f"    SSLEngine on\n"
+        f"    SSLCertificateFile {cert_file}\n"
+        f"    SSLCertificateKeyFile {key_file}\n"
+        f"{proxy_block}"
+        f"</VirtualHost>\n"
+    )
+
+
 def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = False) -> Dict[str, Any]:
-    """Seçilen domainlere SSH üzerinden Certbot ile toplu SSL kurulumu yapar."""
+    """Seçilen domainlere SSH üzerinden SSL kurulumu / mevcut sertifika adresleme ve iç ağ yönlendirmesi yapar."""
     valid_domains: List[str] = []
     for d in domains:
         val = d.strip().lower()
@@ -377,10 +524,19 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
         srv = conn.execute("SELECT * FROM servers WHERE id = ?", (server_id,)).fetchone()
         if not srv:
             raise ValueError("Sunucu bulunamadı.")
+        dom_rows = conn.execute(
+            "SELECT domain, target_url FROM server_domains WHERE server_id = ?",
+            (server_id,),
+        ).fetchall()
+        target_map = {r["domain"]: r["target_url"] for r in dom_rows}
 
     webserver = srv["webserver"]
     ssl_mode = (srv["ssl_mode"] or "offline_ca").lower()
     acme_url = (srv["acme_url"] or "").strip()
+    cert_path = (srv["cert_path"] or "").strip()
+    cert_key_path = (srv["cert_key_path"] or "").strip()
+    cert_thumbprint = (srv["cert_thumbprint"] or "").strip()
+    copy_local_cert = bool(srv["copy_local_cert"])
     raw_email = srv["email"]
     email = shlex.quote(raw_email)
     started_at = datetime.now(timezone.utc).isoformat()
@@ -388,12 +544,108 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
     if get_offline_mode() and ssl_mode == "online_le":
         raise ValueError(
             "Çevrimdışı Güvenlik Modu aktif! Dış ağa (Let's Encrypt) çıkış engellendi. "
-            "Sunucu SSL modunu 'İnternetsiz Dahili CA (Offline)' veya 'Kurum İçi ACME' seçin."
+            "Sunucu SSL modunu 'İnternetsiz Dahili CA', 'Mevcut Kurulu Sertifikayı Adresle' veya 'Kurum İçi ACME' seçin."
         )
 
-    if ssl_mode == "offline_ca":
+    pre_notes: List[str] = []
+
+    if ssl_mode == "existing_cert":
+        # Opsiyonel: Panelin çalıştığı yerel makinedeki sertifikayı hedef sunucuya scp ile kopyala
+        remote_cert = cert_path
+        remote_key = cert_key_path
+        if copy_local_cert and cert_path:
+            if webserver == "iis":
+                _run_ssh(srv, _ps_encoded_cmd("New-Item -ItemType Directory -Force -Path 'C:\\ssl-certs' | Out-Null"), timeout=15)
+                remote_cert = "C:/ssl-certs/" + Path(cert_path).name
+                c1, _, e1 = _run_scp(srv, cert_path, remote_cert)
+                if c1 != 0:
+                    raise ValueError(f"Yerel sertifika scp ile kopyalanamadı: {e1}")
+                pre_notes.append(f"Yerel sertifika kopyalandı -> {remote_cert}")
+            else:
+                _run_ssh(srv, "mkdir -p ~/autossl-certs", timeout=15)
+                remote_cert = "~/autossl-certs/" + Path(cert_path).name
+                remote_key = "~/autossl-certs/" + Path(cert_key_path).name
+                c1, _, e1 = _run_scp(srv, cert_path, remote_cert)
+                c2, _, e2 = _run_scp(srv, cert_key_path, remote_key)
+                if c1 != 0 or c2 != 0:
+                    raise ValueError(f"Yerel sertifika/anahtar scp ile kopyalanamadı: {e1} {e2}")
+                pre_notes.append(f"Yerel sertifika ve anahtar kopyalandı -> {remote_cert}")
+
         if webserver == "iis":
-            # Windows Server IIS: %100 internetsiz yerel sertifika üretimi + IIS 443 binding
+            safe_tp = cert_thumbprint.replace("'", "''")
+            safe_pfx = remote_cert.replace("'", "''")
+            ps_lines = [
+                "$ErrorActionPreference = 'Continue'",
+                "Import-Module WebAdministration -ErrorAction SilentlyContinue",
+                "Write-Output 'Mod: Mevcut Kurulu Sertifikayi Adresleme (Windows IIS - Sifir Dis Baglanti)'",
+                f"$tp = '{safe_tp}'",
+                f"if (-not $tp -and '{safe_pfx}') {{",
+                f"  $imported = Import-PfxCertificate -FilePath '{safe_pfx}' -CertStoreLocation 'cert:\\LocalMachine\\My'",
+                "  if ($imported) { $tp = $imported.Thumbprint; Write-Output ('PFX_IMPORTED:' + $tp) }",
+                "}",
+                "if (-not $tp) { Write-Output 'HATA: Gecerli sertifika Thumbprint bulunamadi.'; exit 1 }",
+                "$failed = 0",
+            ]
+            for dom in valid_domains:
+                ps_lines.extend([
+                    f"Write-Output '=== MEVCUT SSL ADRESLEME (IIS): {dom} ==='",
+                    f"$binding = Get-WebBinding -Protocol 'https' -HostHeader '{dom}' -ErrorAction SilentlyContinue",
+                    "if ($binding) {",
+                    "  $binding.AddSslCertificate($tp, 'My')",
+                    f"  Write-Output 'OK:{dom}'",
+                    "} else {",
+                    f"  Write-Output 'UYARI: {dom} icin IIS HTTPS (443) binding bulunamadi, Default Web Site uzerine ekleniyor...'",
+                    f"  New-WebBinding -Name 'Default Web Site' -Protocol 'https' -Port 443 -HostHeader '{dom}' -SslFlags 1 -ErrorAction SilentlyContinue",
+                    f"  $b2 = Get-WebBinding -Protocol 'https' -HostHeader '{dom}' -ErrorAction SilentlyContinue",
+                    f"  if ($b2) {{ $b2.AddSslCertificate($tp, 'My'); Write-Output 'OK:{dom}' }} else {{ Write-Output 'FAIL:{dom}'; $failed = 1 }}",
+                    "}",
+                ])
+            ps_lines.append("exit $failed")
+            full_script = _ps_encoded_cmd("\n".join(ps_lines))
+        else:
+            cmd_parts = [
+                "set +e",
+                'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
+                'echo "Mod: Mevcut Kurulu Sertifikayı Adresleme & Yönlendirme (Sıfır Dış Bağlantı)"',
+                f'CERT_SRC={shlex.quote(remote_cert)}',
+                f'KEY_SRC={shlex.quote(remote_key)}',
+                'CERT_SRC=$(eval echo "$CERT_SRC")',
+                'KEY_SRC=$(eval echo "$KEY_SRC")',
+                'if [ ! -f "$CERT_SRC" ] || [ ! -f "$KEY_SRC" ]; then echo "HATA: Sertifika veya anahtar dosyası bulunamadı: $CERT_SRC / $KEY_SRC"; exit 1; fi',
+                "FAILED=0",
+            ]
+            for dom in valid_domains:
+                t_url = target_map.get(dom)
+                snames = f"{dom} www.{dom}" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else dom
+                alias_line = f"    ServerAlias www.{dom}\n" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else ""
+                cmd_parts.append(f"echo '=== SSL ADRESLEME & YÖNLENDİRME: {dom} ==='")
+                if webserver == "nginx":
+                    vhost = _nginx_vhost_snippet(dom, snames, "$CERT_SRC", "$KEY_SRC", t_url)
+                    b64 = base64.b64encode(vhost.encode("utf-8")).decode("ascii")
+                    cmd_parts.extend([
+                        f"echo {shlex.quote(b64)} | base64 -d | sed \"s|\\$CERT_SRC|$CERT_SRC|g; s|\\$KEY_SRC|$KEY_SRC|g\" | $SUDO tee /etc/nginx/conf.d/autossl-{dom}.conf >/dev/null",
+                        f'if [ $? -eq 0 ]; then echo "OK:{dom}"; else echo "FAIL:{dom}"; FAILED=1; fi',
+                    ])
+                elif webserver == "apache":
+                    vhost = _apache_vhost_snippet(dom, alias_line, "$CERT_SRC", "$KEY_SRC", t_url)
+                    b64 = base64.b64encode(vhost.encode("utf-8")).decode("ascii")
+                    cmd_parts.extend([
+                        'APACHE_DIR="/etc/apache2/sites-enabled"; [ -d /etc/httpd/conf.d ] && APACHE_DIR="/etc/httpd/conf.d"',
+                        f"echo {shlex.quote(b64)} | base64 -d | sed \"s|\\$CERT_SRC|$CERT_SRC|g; s|\\$KEY_SRC|$KEY_SRC|g\" | $SUDO tee \"$APACHE_DIR/autossl-{dom}.conf\" >/dev/null",
+                        f'if [ $? -eq 0 ]; then echo "OK:{dom}"; else echo "FAIL:{dom}"; FAILED=1; fi',
+                    ])
+                else:
+                    cmd_parts.append(f'echo "Sertifika doğrulandı: $CERT_SRC -> {dom}" && echo "OK:{dom}"')
+
+            if webserver == "nginx":
+                cmd_parts.append("$SUDO nginx -t && ($SUDO systemctl reload nginx 2>/dev/null || $SUDO service nginx reload 2>/dev/null || $SUDO nginx -s reload 2>/dev/null || true)")
+            elif webserver == "apache":
+                cmd_parts.append("$SUDO systemctl reload apache2 2>/dev/null || $SUDO systemctl reload httpd 2>/dev/null || $SUDO apachectl graceful 2>/dev/null || true")
+            cmd_parts.append("exit $FAILED")
+            full_script = "\n".join(cmd_parts)
+
+    elif ssl_mode == "offline_ca":
+        if webserver == "iis":
             ps_lines = [
                 "$ErrorActionPreference = 'Continue'",
                 "Import-Module WebAdministration -ErrorAction SilentlyContinue",
@@ -417,7 +669,6 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
             ps_lines.append("exit $failed")
             full_script = _ps_encoded_cmd("\n".join(ps_lines))
         else:
-            # Linux / POSIX: %100 internetsiz yerel Dahili Root CA + OpenSSL SAN sertifikası
             cmd_parts = [
                 "set +e",
                 'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
@@ -434,8 +685,12 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
                 "FAILED=0",
             ]
             for dom in valid_domains:
-                sdom = shlex.quote(dom)
+                t_url = target_map.get(dom)
+                snames = f"{dom} www.{dom}" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else dom
+                alias_line = f"    ServerAlias www.{dom}\n" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else ""
                 san = f"DNS:{dom},DNS:www.{dom}" if (include_www and not dom.startswith("www.") and dom.count(".") == 1) else f"DNS:{dom}"
+                cert_file = f"/etc/ssl/local-certs/{dom}/fullchain.pem"
+                key_file = f"/etc/ssl/local-certs/{dom}/privkey.pem"
                 cmd_parts.extend([
                     f"echo '=== OFFLINE SSL KURULUMU: {dom} ==='",
                     f'DDIR="$CERT_BASE/{dom}"',
@@ -447,7 +702,20 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
                     'if [ $? -eq 0 ]; then',
                     '  $SUDO sh -c "cat \'$DDIR/cert.pem\' \'$CA_DIR/ca.crt\' > \'$DDIR/fullchain.pem\'"',
                     '  $SUDO chmod 600 "$DDIR/privkey.pem"',
-                    f'  echo "SERTIFIKA: $DDIR/fullchain.pem | KEY: $DDIR/privkey.pem"',
+                    f'  echo "SERTIFIKA: {cert_file} | KEY: {key_file}"',
+                ])
+                if t_url and webserver == "nginx":
+                    vhost = _nginx_vhost_snippet(dom, snames, cert_file, key_file, t_url)
+                    b64 = base64.b64encode(vhost.encode("utf-8")).decode("ascii")
+                    cmd_parts.append(f"  echo {shlex.quote(b64)} | base64 -d | $SUDO tee /etc/nginx/conf.d/autossl-{dom}.conf >/dev/null")
+                    cmd_parts.append(f"  echo 'YONLENDIRME: https://{dom} -> {t_url}'")
+                elif t_url and webserver == "apache":
+                    vhost = _apache_vhost_snippet(dom, alias_line, cert_file, key_file, t_url)
+                    b64 = base64.b64encode(vhost.encode("utf-8")).decode("ascii")
+                    cmd_parts.append('  APACHE_DIR="/etc/apache2/sites-enabled"; [ -d /etc/httpd/conf.d ] && APACHE_DIR="/etc/httpd/conf.d"')
+                    cmd_parts.append(f'  echo {shlex.quote(b64)} | base64 -d | $SUDO tee "$APACHE_DIR/autossl-{dom}.conf" >/dev/null')
+                    cmd_parts.append(f"  echo 'YONLENDIRME: https://{dom} -> {t_url}'")
+                cmd_parts.extend([
                     f'  echo "OK:{dom}"',
                     'else',
                     f'  echo "FAIL:{dom}"; FAILED=1',
@@ -627,6 +895,8 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
         full_script = "\n".join(cmd_parts)
 
     code, out, err = _run_ssh(srv, full_script, timeout=max(120, len(valid_domains) * 45))
+    if pre_notes:
+        out = "\n".join(pre_notes) + ("\n" + out if out else "")
     finished_at = datetime.now(timezone.utc).isoformat()
 
     ok_set = set(re.findall(r"^OK:(.+)$", out, re.MULTILINE))

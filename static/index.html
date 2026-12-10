@@ -234,10 +234,33 @@
               <label class="block text-slate-300 mb-1">SSL Kurulum Modu</label>
               <select id="srv-ssl-mode"
                 class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
-                <option value="offline_ca" selected>İnternetsiz Dahili CA (Offline / Air-Gapped)</option>
+                <option value="existing_cert" selected>Mevcut Kurulu Sertifikayı Adresle (İç Sunucu / Wildcard)</option>
+                <option value="offline_ca">İnternetsiz Dahili CA (Offline / Yeni Sertifika Üret)</option>
                 <option value="internal_acme">Kurum İçi ACME Sunucusu (Step-CA / Vault)</option>
                 <option value="online_le">İnternetli Let's Encrypt (Sadece Çevrimiçi)</option>
               </select>
+            </div>
+
+            <div id="srv-existing-wrap" class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div>
+                <label class="block text-slate-300 mb-1">Sertifika Dosya Yolu (<code class="text-cyan-300">.pem / .crt / .pfx</code>)</label>
+                <input id="srv-cert-path" type="text" placeholder="örn: /etc/ssl/certs/wildcard.crt veya C:\certs\site.pfx"
+                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-white" />
+              </div>
+              <div id="srv-keyfile-wrap">
+                <label class="block text-slate-300 mb-1">Özel Anahtar Yolu (<code class="text-cyan-300">.key / privkey.pem</code> — Linux)</label>
+                <input id="srv-cert-key-path" type="text" placeholder="örn: /etc/ssl/private/wildcard.key"
+                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-white" />
+              </div>
+              <div id="srv-thumb-wrap" class="hidden">
+                <label class="block text-slate-300 mb-1">Windows IIS Sertifika Thumbprint (opsiyonel, zaten kuruluysa)</label>
+                <input id="srv-cert-thumb" type="text" placeholder="örn: A1B2C3D4E5F6..."
+                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-white" />
+              </div>
+              <label class="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                <input id="srv-copy-local" type="checkbox" class="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900" />
+                Sertifika bu makinede — hedef sunucuya <code>scp</code> ile kopyala
+              </label>
             </div>
 
             <div id="srv-acme-wrap" class="hidden">

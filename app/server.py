@@ -25,6 +25,7 @@ from app.services.ssl_deploy_service import (
     list_servers,
     set_offline_mode,
     test_server_ssh,
+    update_server_domain_target,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -169,7 +170,8 @@ class Handler(BaseHTTPRequestHandler):
                     raw = payload.get("domains") or []
                     if isinstance(raw, str):
                         raw = re.split(r"[\s,;]+", raw)
-                    doms = add_server_domains(sid, raw, source="manual")
+                    target_url = payload.get("target_url")
+                    doms = add_server_domains(sid, raw, source="manual", target_url=target_url)
                     return self._send_json(doms, status=201)
                 if action == "deploy-ssl":
                     payload = self._read_json()
@@ -177,6 +179,23 @@ class Handler(BaseHTTPRequestHandler):
                     include_www = bool(payload.get("include_www", False))
                     res = deploy_ssl_bulk(sid, domains, include_www=include_www)
                     return self._send_json(res)
+            except ValueError as e:
+                return self._send_json({"detail": str(e)}, status=400)
+
+        self.send_error(404, "Not Found")
+
+    def do_PUT(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        m_dom = SERVER_DOM_ID_RE.match(path)
+        if m_dom:
+            try:
+                payload = self._read_json()
+                updated = update_server_domain_target(int(m_dom.group(1)), payload.get("target_url"))
+                if not updated:
+                    return self._send_json({"detail": "Domain bulunamadı."}, status=404)
+                return self._send_json(updated)
             except ValueError as e:
                 return self._send_json({"detail": str(e)}, status=400)
 

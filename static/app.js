@@ -406,11 +406,23 @@ document.getElementById("btn-offline-toggle")?.addEventListener("click", async (
   }
 });
 
-document.getElementById("srv-ssl-mode")?.addEventListener("change", (e) => {
-  const wrap = document.getElementById("srv-acme-wrap");
-  if (e.target.value === "internal_acme") wrap.classList.remove("hidden");
-  else wrap.classList.add("hidden");
-});
+function syncServerFormFields() {
+  const mode = document.getElementById("srv-ssl-mode")?.value;
+  const web = document.getElementById("srv-web")?.value;
+  const acmeWrap = document.getElementById("srv-acme-wrap");
+  const existWrap = document.getElementById("srv-existing-wrap");
+  const keyFileWrap = document.getElementById("srv-keyfile-wrap");
+  const thumbWrap = document.getElementById("srv-thumb-wrap");
+
+  if (acmeWrap) acmeWrap.classList.toggle("hidden", mode !== "internal_acme");
+  if (existWrap) existWrap.classList.toggle("hidden", mode !== "existing_cert");
+  if (keyFileWrap) keyFileWrap.classList.toggle("hidden", web === "iis");
+  if (thumbWrap) thumbWrap.classList.toggle("hidden", web !== "iis");
+}
+
+document.getElementById("srv-ssl-mode")?.addEventListener("change", syncServerFormFields);
+document.getElementById("srv-web")?.addEventListener("change", syncServerFormFields);
+syncServerFormFields();
 
 loadAppSettings();
 fetchDroppingDomains(false);
@@ -478,11 +490,12 @@ function renderServers() {
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-semibold text-white">${escapeHtml(s.name)}</span>
               <span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] uppercase text-emerald-300">${escapeHtml(s.webserver)}</span>
-              <span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] text-cyan-300">${s.ssl_mode === "offline_ca" ? "Offline CA" : s.ssl_mode === "internal_acme" ? "Kurum İçi ACME" : "Let's Encrypt"}</span>
+              <span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] text-cyan-300">${s.ssl_mode === "existing_cert" ? "Mevcut Sertifika" : s.ssl_mode === "offline_ca" ? "Offline CA" : s.ssl_mode === "internal_acme" ? "Kurum İçi ACME" : "Let's Encrypt"}</span>
             </div>
             <div class="mt-1 font-mono text-[11px] text-slate-400">
               ${escapeHtml(s.username)}@${escapeHtml(s.host)}:${s.port} • ${escapeHtml(s.email)}
             </div>
+            ${s.ssl_mode === "existing_cert" ? `<div class="mt-0.5 font-mono text-[10px] text-slate-500">Sertifika: ${escapeHtml(s.cert_thumbprint || s.cert_path || "-")}${s.copy_local_cert ? " (scp ile dağıt)" : ""}</div>` : ""}
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
             <button type="button" onclick="testServer(${s.id})"
@@ -502,14 +515,18 @@ function renderServers() {
 
         <div id="srv-msg-${s.id}" class="hidden rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] whitespace-pre-wrap max-h-44 overflow-y-auto"></div>
 
-        <!-- Toplu Domain Ekle -->
-        <div class="flex gap-2">
-          <input id="srv-add-doms-${s.id}" type="text" placeholder="Domain ekle (virgül veya boşlukla birden fazla: a.com, b.com)"
-            class="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none" />
-          <button type="button" onclick="addDomainsToServer(${s.id})"
-            class="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 font-medium text-slate-200 hover:bg-slate-800">
-            + Ekle
-          </button>
+        <!-- Toplu Domain Ekle + Opsiyonel Hedef Yönlendirme -->
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input id="srv-add-doms-${s.id}" type="text" placeholder="Domain(ler): erp.local, portal.local"
+            class="rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500" />
+          <div class="flex gap-2">
+            <input id="srv-add-target-${s.id}" type="text" placeholder="Yönlendirme (opsiyonel): http://10.0.1.20:8080"
+              class="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-xs font-mono text-white placeholder-slate-500" />
+            <button type="button" onclick="addDomainsToServer(${s.id})"
+              class="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 font-medium text-slate-200 hover:bg-slate-800">
+              + Ekle
+            </button>
+          </div>
         </div>
 
         <!-- Domain Seçim Listesi -->
@@ -539,9 +556,14 @@ function renderServers() {
                 <label class="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
                   <input type="checkbox" checked value="${escapeHtml(d.domain)}" class="srv-dom-cb-${s.id} h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-emerald-500" />
                   <span class="font-medium text-slate-100 truncate">${escapeHtml(d.domain)}</span>
+                  ${d.target_url ? `<span class="font-mono text-[10px] text-cyan-300 truncate">→ ${escapeHtml(d.target_url)}</span>` : ""}
                   <span class="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-500">${escapeHtml(d.source)}</span>
                 </label>
                 <div class="flex items-center gap-2">
+                  <button type="button" onclick="editDomainTarget(${d.id}, '${escapeHtml(d.domain)}', '${escapeHtml(d.target_url || "")}')" title="Yönlendirme URL Düzenle"
+                    class="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300">
+                    Yönlendir
+                  </button>
                   <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                     d.ssl_status === "installed"
                       ? "bg-emerald-500/20 text-emerald-300"
@@ -579,6 +601,10 @@ document.getElementById("server-form").addEventListener("submit", async (e) => {
     webserver: document.getElementById("srv-web").value,
     ssl_mode: document.getElementById("srv-ssl-mode").value,
     acme_url: document.getElementById("srv-acme-url").value.trim() || null,
+    cert_path: document.getElementById("srv-cert-path").value.trim() || null,
+    cert_key_path: document.getElementById("srv-cert-key-path").value.trim() || null,
+    cert_thumbprint: document.getElementById("srv-cert-thumb").value.trim() || null,
+    copy_local_cert: document.getElementById("srv-copy-local").checked,
     key_path: document.getElementById("srv-key").value.trim() || null,
     email: document.getElementById("srv-email").value.trim(),
   };
@@ -623,19 +649,39 @@ window.discoverDomains = async function (serverId) {
 
 window.addDomainsToServer = async function (serverId) {
   const inp = document.getElementById(`srv-add-doms-${serverId}`);
+  const tgt = document.getElementById(`srv-add-target-${serverId}`);
   const raw = inp.value.trim();
+  const targetUrl = tgt ? tgt.value.trim() : "";
   if (!raw) return;
   const res = await fetch(`/api/servers/${serverId}/domains`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ domains: raw }),
+    body: JSON.stringify({ domains: raw, target_url: targetUrl || null }),
   });
   const data = await res.json();
   if (!res.ok) {
     showToast(data.detail || "Domain eklenemedi.", "error");
   } else {
     inp.value = "";
+    if (tgt) tgt.value = "";
     showToast("Domainler eklendi.", "success");
+    await fetchServers();
+  }
+};
+
+window.editDomainTarget = async function (domId, domainName, currentTarget) {
+  const val = prompt(`${domainName} için iç ağ hedef yönlendirme URL'si (boş bırakırsanız yönlendirme kalkar):`, currentTarget || "http://10.0.1.20:8080");
+  if (val === null) return;
+  const res = await fetch(`/api/server-domains/${domId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_url: val.trim() || null }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.detail || "Yönlendirme güncellenemedi.", "error");
+  } else {
+    showToast(`${domainName} yönlendirmesi güncellendi.`, "success");
     await fetchServers();
   }
 };
