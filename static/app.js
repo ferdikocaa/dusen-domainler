@@ -361,3 +361,316 @@ document.getElementById("drop-no-bids").addEventListener("change", () => fetchDr
 
 // İlk yükleme
 fetchDroppingDomains(true);
+
+// ============================================================
+// SEKMELER & SUNUCULAR + TOPLU SSL KURULUMU
+// ============================================================
+const srvState = {
+  servers: [],
+  deployingServerId: null,
+};
+
+function switchMainTab(tab) {
+  const dropPanel = document.getElementById("tab-panel-dropping");
+  const srvPanel = document.getElementById("tab-panel-servers");
+  const dropBtn = document.getElementById("tab-btn-dropping");
+  const srvBtn = document.getElementById("tab-btn-servers");
+
+  const idleCls = "inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white";
+  if (tab === "servers") {
+    dropPanel.classList.add("hidden");
+    srvPanel.classList.remove("hidden");
+    dropBtn.className = idleCls;
+    srvBtn.className = "inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition";
+    fetchServers();
+    fetchSslLogs();
+  } else {
+    srvPanel.classList.add("hidden");
+    dropPanel.classList.remove("hidden");
+    srvBtn.className = idleCls;
+    dropBtn.className = "inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition";
+  }
+}
+
+document.getElementById("tab-btn-dropping").addEventListener("click", () => switchMainTab("dropping"));
+document.getElementById("tab-btn-servers").addEventListener("click", () => switchMainTab("servers"));
+
+async function fetchServers() {
+  try {
+    const res = await fetch("/api/servers");
+    if (!res.ok) return;
+    srvState.servers = await res.json();
+    renderServers();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function renderServers() {
+  const container = document.getElementById("servers-list");
+  if (!srvState.servers.length) {
+    container.innerHTML = `<div class="glass-card rounded-2xl p-10 text-center text-xs text-slate-400">Henüz sunucu tanımlanmadı. Soldaki formdan ilk sunucunuzu ekleyin.</div>`;
+    return;
+  }
+
+  container.innerHTML = srvState.servers
+    .map((s) => {
+      const isDeploying = srvState.deployingServerId === s.id;
+      const doms = s.domains || [];
+      return `
+      <div class="glass-card rounded-2xl p-5 space-y-4 text-xs">
+        <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 pb-3">
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-semibold text-white">${escapeHtml(s.name)}</span>
+              <span class="rounded bg-slate-900 border border-slate-700 px-1.5 py-0.5 text-[10px] uppercase text-emerald-300">${escapeHtml(s.webserver)}</span>
+            </div>
+            <div class="mt-1 font-mono text-[11px] text-slate-400">
+              ${escapeHtml(s.username)}@${escapeHtml(s.host)}:${s.port} • ${escapeHtml(s.email)}
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" onclick="testServer(${s.id})"
+              class="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20">
+              SSH Test
+            </button>
+            <button type="button" onclick="discoverDomains(${s.id})"
+              class="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1.5 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20">
+              Domainleri Tara
+            </button>
+            <button type="button" onclick="deleteServer(${s.id}, '${escapeHtml(s.name)}')"
+              class="rounded-lg border border-slate-700 px-2 py-1.5 text-[11px] text-slate-400 hover:border-rose-500/40 hover:text-rose-400">
+              Sil
+            </button>
+          </div>
+        </div>
+
+        <div id="srv-msg-${s.id}" class="hidden rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] whitespace-pre-wrap max-h-44 overflow-y-auto"></div>
+
+        <!-- Toplu Domain Ekle -->
+        <div class="flex gap-2">
+          <input id="srv-add-doms-${s.id}" type="text" placeholder="Domain ekle (virgül veya boşlukla birden fazla: a.com, b.com)"
+            class="flex-1 rounded-xl border border-slate-700/80 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none" />
+          <button type="button" onclick="addDomainsToServer(${s.id})"
+            class="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 font-medium text-slate-200 hover:bg-slate-800">
+            + Ekle
+          </button>
+        </div>
+
+        <!-- Domain Seçim Listesi -->
+        ${
+          doms.length === 0
+            ? `<div class="rounded-xl border border-dashed border-slate-800 py-5 text-center text-slate-500">
+                Henüz domain eklenmedi. <strong>Domainleri Tara</strong> ile sunucudaki Nginx/Apache domainlerini çekebilir veya yukarıdan ekleyebilirsiniz.
+              </div>`
+            : `
+        <div class="space-y-2">
+          <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <label class="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+              <input type="checkbox" checked onchange="toggleAllServerDomains(${s.id}, this.checked)" class="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-emerald-500" />
+              Tümünü Seç (${doms.length} domain)
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="srv-www-${s.id}" type="checkbox" class="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-emerald-500" />
+              www. alt domainini de kur
+            </label>
+          </div>
+
+          <div class="max-h-52 overflow-y-auto divide-y divide-slate-800/70 rounded-xl border border-slate-800 bg-slate-950/50">
+            ${doms
+              .map(
+                (d) => `
+              <div class="flex items-center justify-between px-3 py-2 hover:bg-slate-900/50">
+                <label class="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
+                  <input type="checkbox" checked value="${escapeHtml(d.domain)}" class="srv-dom-cb-${s.id} h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-emerald-500" />
+                  <span class="font-medium text-slate-100 truncate">${escapeHtml(d.domain)}</span>
+                  <span class="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-500">${escapeHtml(d.source)}</span>
+                </label>
+                <div class="flex items-center gap-2">
+                  <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    d.ssl_status === "installed"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : d.ssl_status === "failed"
+                      ? "bg-rose-500/20 text-rose-300"
+                      : "bg-slate-800 text-slate-400"
+                  }">
+                    ${d.ssl_status === "installed" ? "SSL Kuruldu" : d.ssl_status === "failed" ? "Hata" : "Bekliyor"}
+                  </span>
+                  <button type="button" onclick="removeServerDomain(${d.id})" class="text-slate-500 hover:text-rose-400">&times;</button>
+                </div>
+              </div>`
+              )
+              .join("")}
+          </div>
+
+          <button type="button" onclick="deploySelectedSsl(${s.id})" ${isDeploying ? "disabled" : ""}
+            class="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 py-2.5 text-xs font-semibold text-white shadow-md hover:from-emerald-500 hover:to-cyan-500 disabled:opacity-50 transition">
+            ${isDeploying ? "Sunucuya bağlanılıyor ve seçili domainlere SSL kuruluyor..." : "Seçili Domainlere Toplu SSL Kur"}
+          </button>
+        </div>`
+        }
+      </div>`;
+    })
+    .join("");
+}
+
+document.getElementById("server-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    name: document.getElementById("srv-name").value.trim(),
+    host: document.getElementById("srv-host").value.trim(),
+    port: parseInt(document.getElementById("srv-port").value, 10) || 22,
+    username: document.getElementById("srv-user").value.trim(),
+    webserver: document.getElementById("srv-web").value,
+    key_path: document.getElementById("srv-key").value.trim() || null,
+    email: document.getElementById("srv-email").value.trim(),
+  };
+  const res = await fetch("/api/servers", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.detail || "Sunucu eklenemedi.", "error");
+  } else {
+    showToast(`${data.name} eklendi.`, "success");
+    document.getElementById("srv-name").value = "";
+    document.getElementById("srv-host").value = "";
+    await fetchServers();
+  }
+});
+
+window.testServer = async function (serverId) {
+  const box = document.getElementById(`srv-msg-${serverId}`);
+  box.classList.remove("hidden");
+  box.className = "rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-[11px] text-slate-300 whitespace-pre-wrap";
+  box.textContent = "SSH bağlantısı test ediliyor...";
+  const res = await fetch(`/api/servers/${serverId}/test`, { method: "POST" });
+  const data = await res.json();
+  box.className = `rounded-xl border p-3 font-mono text-[11px] whitespace-pre-wrap ${data.ok ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-200" : "border-rose-500/40 bg-rose-950/30 text-rose-200"}`;
+  box.textContent = `${data.message}\n${data.output || data.error || ""}`.trim();
+};
+
+window.discoverDomains = async function (serverId) {
+  const box = document.getElementById(`srv-msg-${serverId}`);
+  box.classList.remove("hidden");
+  box.className = "rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-[11px] text-slate-300 whitespace-pre-wrap";
+  box.textContent = "Sunucudaki Nginx/Apache configleri taranıyor...";
+  const res = await fetch(`/api/servers/${serverId}/discover`, { method: "POST" });
+  const data = await res.json();
+  box.className = `rounded-xl border p-3 font-mono text-[11px] whitespace-pre-wrap ${data.ok ? "border-cyan-500/40 bg-cyan-950/30 text-cyan-200" : "border-rose-500/40 bg-rose-950/30 text-rose-200"}`;
+  box.textContent = data.message || "";
+  await fetchServers();
+};
+
+window.addDomainsToServer = async function (serverId) {
+  const inp = document.getElementById(`srv-add-doms-${serverId}`);
+  const raw = inp.value.trim();
+  if (!raw) return;
+  const res = await fetch(`/api/servers/${serverId}/domains`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ domains: raw }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    showToast(data.detail || "Domain eklenemedi.", "error");
+  } else {
+    inp.value = "";
+    showToast("Domainler eklendi.", "success");
+    await fetchServers();
+  }
+};
+
+window.removeServerDomain = async function (domId) {
+  await fetch(`/api/server-domains/${domId}`, { method: "DELETE" });
+  await fetchServers();
+};
+
+window.deleteServer = async function (serverId, name) {
+  if (!confirm(`'${name}' sunucusu ve domain listesi silinsin mi?`)) return;
+  await fetch(`/api/servers/${serverId}`, { method: "DELETE" });
+  showToast(`${name} silindi.`, "info");
+  await fetchServers();
+};
+
+window.toggleAllServerDomains = function (serverId, checked) {
+  document.querySelectorAll(`.srv-dom-cb-${serverId}`).forEach((cb) => {
+    cb.checked = checked;
+  });
+};
+
+window.deploySelectedSsl = async function (serverId) {
+  const selected = Array.from(document.querySelectorAll(`.srv-dom-cb-${serverId}:checked`)).map((cb) => cb.value);
+  if (!selected.length) {
+    showToast("Lütfen en az bir domain seçin.", "error");
+    return;
+  }
+  const includeWww = document.getElementById(`srv-www-${serverId}`)?.checked || false;
+  srvState.deployingServerId = serverId;
+  renderServers();
+
+  try {
+    const res = await fetch(`/api/servers/${serverId}/deploy-ssl`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ domains: selected, include_www: includeWww }),
+    });
+    const data = await res.json();
+    srvState.deployingServerId = null;
+    await fetchServers();
+    await fetchSslLogs();
+
+    const box = document.getElementById(`srv-msg-${serverId}`);
+    if (box) {
+      box.classList.remove("hidden");
+      const ok = data.status === "success";
+      box.className = `rounded-xl border p-3 font-mono text-[11px] whitespace-pre-wrap max-h-56 overflow-y-auto ${ok ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-200" : "border-rose-500/40 bg-rose-950/30 text-rose-200"}`;
+      box.textContent = `Durum: ${data.status} (Kod: ${data.exit_code})\nBaşarılı: ${(data.succeeded || []).join(", ") || "-"}\nHatalı: ${(data.failed || []).join(", ") || "-"}\n\n${data.stdout || ""}${data.stderr ? "\nSTDERR:\n" + data.stderr : ""}`.trim();
+    }
+    showToast(data.status === "success" ? "Toplu SSL kurulumu tamamlandı!" : "Kurulumda hata oluştu, çıktıya bakın.", data.status === "success" ? "success" : "error");
+  } catch {
+    srvState.deployingServerId = null;
+    renderServers();
+    showToast("Sunucu bağlantı hatası.", "error");
+  }
+};
+
+async function fetchSslLogs() {
+  try {
+    const res = await fetch("/api/ssl-logs");
+    if (!res.ok) return;
+    const logs = await res.json();
+    const el = document.getElementById("ssl-logs-list");
+    if (!logs.length) {
+      el.innerHTML = `<div class="py-4 text-center text-slate-500">Henüz kurulum yapılmadı.</div>`;
+      return;
+    }
+    el.innerHTML = logs
+      .map(
+        (l) => `
+      <details class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+        <summary class="flex cursor-pointer items-center justify-between gap-2 list-none">
+          <div>
+            <span class="font-semibold text-white">${escapeHtml(l.server_name)}</span>
+            <span class="ml-2 text-slate-400">${escapeHtml((l.domains || []).join(", "))}</span>
+          </div>
+          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${l.status === "success" ? "bg-emerald-500/20 text-emerald-300" : l.status === "partial" ? "bg-amber-500/20 text-amber-300" : "bg-rose-500/20 text-rose-300"}">
+            ${escapeHtml(l.status)}
+          </span>
+        </summary>
+        <div class="mt-2 border-t border-slate-800 pt-2 space-y-1.5">
+          ${l.stdout ? `<pre class="rounded bg-slate-900 p-2 font-mono text-[10px] text-slate-200 overflow-x-auto">${escapeHtml(l.stdout)}</pre>` : ""}
+          ${l.stderr ? `<pre class="rounded bg-rose-950/40 p-2 font-mono text-[10px] text-rose-200 overflow-x-auto">${escapeHtml(l.stderr)}</pre>` : ""}
+        </div>
+      </details>`
+      )
+      .join("");
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+document.getElementById("btn-refresh-ssl-logs").addEventListener("click", fetchSslLogs);
+

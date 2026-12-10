@@ -12,12 +12,37 @@ from app.services.dropping_service import (
     list_dropping,
     refresh_dropping_domains,
 )
+from app.services.ssl_deploy_service import (
+    add_server_domains,
+    create_server,
+    delete_server,
+    delete_server_domain,
+    deploy_ssl_bulk,
+    discover_server_domains,
+    init_ssl_tables,
+    list_deploy_logs,
+    list_servers,
+    test_server_ssh,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 ANALYZE_RE = re.compile(r"^/api/dropping/(\d+)/analyze$")
+SERVER_ID_RE = re.compile(r"^/api/servers/(\d+)$")
+SERVER_ACTION_RE = re.compile(r"^/api/servers/(\d+)/(test|discover|domains|deploy-ssl)$")
+SERVER_DOM_ID_RE = re.compile(r"^/api/server-domains/(\d+)$")
 
 
 class Handler(BaseHTTPRequestHandler):
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {}
+
     def _send_json(self, data, status=200):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -74,6 +99,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"detail": "Geçerli bir domain girin."}, status=400)
             return self._send_json(check_single_domain(domain))
 
+        if path == "/api/servers":
+            return self._send_json(list_servers())
+
+        if path == "/api/ssl-logs":
+            return self._send_json(list_deploy_logs())
+
         self.send_error(404, "Not Found")
 
     def do_POST(self):
@@ -91,13 +122,67 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"detail": "Kayıt bulunamadı."}, status=404)
             return self._send_json(item)
 
+        if path == "/api/servers":
+            try:
+                payload = self._read_json()
+                srv = create_server(payload)
+                return self._send_json(srv, status=201)
+            except ValueError as e:
+                return self._send_json({"detail": str(e)}, status=400)
+
+        m_act = SERVER_ACTION_RE.match(path)
+        if m_act:
+            sid = int(m_act.group(1))
+            action = m_act.group(2)
+            try:
+                if action == "test":
+                    return self._send_json(test_server_ssh(sid))
+                if action == "discover":
+                    return self._send_json(discover_server_domains(sid))
+                if action == "domains":
+                    payload = self._read_json()
+                    raw = payload.get("domains") or []
+                    if isinstance(raw, str):
+                        raw = re.split(r"[\s,;]+", raw)
+                    doms = add_server_domains(sid, raw, source="manual")
+                    return self._send_json(doms, status=201)
+                if action == "deploy-ssl":
+                    payload = self._read_json()
+                    domains = payload.get("domains") or []
+                    include_www = bool(payload.get("include_www", False))
+                    res = deploy_ssl_bulk(sid, domains, include_www=include_www)
+                    return self._send_json(res)
+            except ValueError as e:
+                return self._send_json({"detail": str(e)}, status=400)
+
+        self.send_error(404, "Not Found")
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        m_srv = SERVER_ID_RE.match(path)
+        if m_srv:
+            ok = delete_server(int(m_srv.group(1)))
+            if not ok:
+                return self._send_json({"detail": "Sunucu bulunamadı."}, status=404)
+            return self._send_json({"status": "deleted"})
+
+        m_dom = SERVER_DOM_ID_RE.match(path)
+        if m_dom:
+            ok = delete_server_domain(int(m_dom.group(1)))
+            if not ok:
+                return self._send_json({"detail": "Domain bulunamadı."}, status=404)
+            return self._send_json({"status": "deleted"})
+
         self.send_error(404, "Not Found")
 
 
 def run(host: str = "0.0.0.0", port: int = 8000):
     init_db()
+    init_ssl_tables()
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"Düşen Değerli Domainler çalışıyor: http://{host}:{port}", flush=True)
+    print(f"Sunucu çalışıyor: http://{host}:{port}", flush=True)
     server.serve_forever()
 
 
