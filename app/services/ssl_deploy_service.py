@@ -183,9 +183,12 @@ def test_server_ssh(server_id: int) -> Dict[str, Any]:
     check_cmd = (
         "echo USER=$(whoami); "
         "echo HOST=$(hostname); "
-        "command -v certbot >/dev/null 2>&1 && echo CERTBOT=$(certbot --version 2>&1) || echo CERTBOT=kurulu_degil; "
+        "OS_ID=$(. /etc/os-release 2>/dev/null && echo \"${ID:-unknown} ${VERSION_ID:-}\" || uname -s); "
+        "echo OS=$OS_ID; "
+        "command -v certbot >/dev/null 2>&1 && echo CERTBOT=$(certbot --version 2>&1 | head -1) || echo CERTBOT=kurulu_degil; "
+        "([ -x \"$HOME/.acme.sh/acme.sh\" ] && echo ACME_SH=kurulu) || (command -v acme.sh >/dev/null 2>&1 && echo ACME_SH=kurulu) || echo ACME_SH=yok; "
         "command -v nginx >/dev/null 2>&1 && echo NGINX=var || echo NGINX=yok; "
-        "command -v apache2 >/dev/null 2>&1 && echo APACHE=var || echo APACHE=yok"
+        "(command -v apache2 >/dev/null 2>&1 || command -v httpd >/dev/null 2>&1) && echo APACHE=var || echo APACHE=yok"
     )
     code, out, err = _run_ssh(srv, check_cmd, timeout=15)
     return {
@@ -290,10 +293,47 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
     email = shlex.quote(srv["email"])
     started_at = datetime.now(timezone.utc).isoformat()
 
-    # Her domain için tek tek certbot çalıştırıp sonuçları toplayalım (biri hata verse diğerleri kurulmaya devam etsin)
+    # Platform bağımsız kurulum scripti:
+    # 1) Root / sudo otomatik algıla
+    # 2) OS + paket yöneticisi (apt / dnf / yum / apk) otomatik algıla
+    # 3) certbot yoksa otomatik kur; kurulamazsa saf shell acme.sh fallback kullan
+    # 4) Web sunucusunu platform bağımsız reload et (systemctl / service / nginx -s / apachectl)
     cmd_parts = [
         "set +e",
-        "if ! command -v certbot >/dev/null 2>&1; then echo 'HATA: Sunucuda certbot kurulu degil. Kurulum: sudo apt install -y certbot python3-certbot-nginx'; exit 127; fi",
+        'SUDO=""; [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"',
+        'OS_ID="unknown"; [ -f /etc/os-release ] && . /etc/os-release && OS_ID="${ID:-unknown}"',
+        'echo "Algılanan sistem: $OS_ID ($(uname -s))"',
+        'ACME_TOOL=""',
+        'if command -v certbot >/dev/null 2>&1; then',
+        '  ACME_TOOL="certbot"',
+        'else',
+        '  echo "certbot bulunamadı, otomatik kurulum deneniyor..."',
+        f'  WEB="{webserver}"',
+        '  if command -v apt-get >/dev/null 2>&1; then',
+        '    $SUDO apt-get update -qq && $SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y -qq certbot '
+        + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
+        '  elif command -v dnf >/dev/null 2>&1; then',
+        '    $SUDO dnf install -y -q certbot '
+        + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
+        '  elif command -v yum >/dev/null 2>&1; then',
+        '    $SUDO yum install -y -q epel-release >/dev/null 2>&1; $SUDO yum install -y -q certbot '
+        + ("python3-certbot-nginx" if webserver == "nginx" else "python3-certbot-apache" if webserver == "apache" else ""),
+        '  elif command -v apk >/dev/null 2>&1; then',
+        '    $SUDO apk add --no-cache -q certbot '
+        + ("certbot-nginx" if webserver == "nginx" else "certbot-apache" if webserver == "apache" else ""),
+        '  fi',
+        '  if command -v certbot >/dev/null 2>&1; then',
+        '    ACME_TOOL="certbot"',
+        '  else',
+        '    echo "certbot kurulamadı, platform bağımsız acme.sh kuruluyor..."',
+        '    if [ ! -x "$HOME/.acme.sh/acme.sh" ]; then',
+        f'      curl -fsSL https://get.acme.sh | sh -s email={email} >/dev/null 2>&1',
+        '    fi',
+        '    [ -x "$HOME/.acme.sh/acme.sh" ] && ACME_TOOL="acme.sh"',
+        '  fi',
+        'fi',
+        'if [ -z "$ACME_TOOL" ]; then echo "HATA: Ne certbot ne de acme.sh kurulabildi."; exit 127; fi',
+        'echo "Kullanılacak SSL aracı: $ACME_TOOL"',
         "FAILED=0",
     ]
 
@@ -303,19 +343,36 @@ def deploy_ssl_bulk(server_id: int, domains: List[str], include_www: bool = Fals
             d_flags += f" -d {shlex.quote('www.' + dom)}"
 
         if webserver == "nginx":
-            cert_cmd = f"sudo certbot --nginx {d_flags} --non-interactive --agree-tos -m {email} --redirect"
+            certbot_cmd = f"$SUDO certbot --nginx {d_flags} --non-interactive --agree-tos -m {email} --redirect"
+            acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --nginx {d_flags} --server letsencrypt'
         elif webserver == "apache":
-            cert_cmd = f"sudo certbot --apache {d_flags} --non-interactive --agree-tos -m {email} --redirect"
+            certbot_cmd = f"$SUDO certbot --apache {d_flags} --non-interactive --agree-tos -m {email} --redirect"
+            acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --apache {d_flags} --server letsencrypt'
         else:
-            cert_cmd = f"sudo certbot certonly --standalone {d_flags} --non-interactive --agree-tos -m {email}"
+            certbot_cmd = f"$SUDO certbot certonly --standalone {d_flags} --non-interactive --agree-tos -m {email}"
+            acme_cmd = f'"$HOME/.acme.sh/acme.sh" --issue --standalone {d_flags} --server letsencrypt'
 
         cmd_parts.append(f"echo '=== SSL KURULUMU: {dom} ==='")
-        cmd_parts.append(f"if {cert_cmd}; then echo 'OK:{dom}'; else echo 'FAIL:{dom}'; FAILED=1; fi")
+        cmd_parts.append(
+            f'if [ "$ACME_TOOL" = "certbot" ]; then {certbot_cmd}; else {acme_cmd}; fi; '
+            f'if [ $? -eq 0 ]; then echo "OK:{dom}"; else echo "FAIL:{dom}"; FAILED=1; fi'
+        )
 
+    # Platform bağımsız web sunucusu reload
     if webserver == "nginx":
-        cmd_parts.append("sudo nginx -t && sudo systemctl reload nginx || true")
+        cmd_parts.append(
+            "$SUDO nginx -t && ("
+            "$SUDO systemctl reload nginx 2>/dev/null || "
+            "$SUDO service nginx reload 2>/dev/null || "
+            "$SUDO nginx -s reload 2>/dev/null || true)"
+        )
     elif webserver == "apache":
-        cmd_parts.append("sudo systemctl reload apache2 || sudo systemctl reload httpd || true")
+        cmd_parts.append(
+            "$SUDO systemctl reload apache2 2>/dev/null || "
+            "$SUDO systemctl reload httpd 2>/dev/null || "
+            "$SUDO service apache2 reload 2>/dev/null || "
+            "$SUDO apachectl graceful 2>/dev/null || true"
+        )
 
     cmd_parts.append("exit $FAILED")
     full_script = "\n".join(cmd_parts)
