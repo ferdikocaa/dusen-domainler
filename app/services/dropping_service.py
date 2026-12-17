@@ -38,6 +38,102 @@ HIGH_DEMAND_KEYWORDS = {
     "haber", "emlak", "oto", "sigorta", "kredi", "tatil", "ucuz", "indirim", "finans",
 }
 
+TR_KEYWORDS = {
+    "haber", "emlak", "oto", "sigorta", "kredi", "tatil", "ucuz", "indirim", "finans",
+    "turk", "turkiye", "ist", "istanbul", "ankara", "izmir", "bursa", "antalya",
+    "spor", "oyun", "egitim", "saglik", "yemek", "moda", "ev", "araba", "satis",
+    "magaza", "sepet", "hizli", "kolay", "akilli", "dijital", "yazilim", "teknoloji",
+    "borsa", "altin", "doviz", "kripto", "banka", "fiyat", "kampanya", "ilan",
+    "rehber", "sozluk", "tarif", "kitap", "film", "dizi", "muzik", "canli", "mac",
+    "bet", "bahis", "coin", "ai", "pay", "shop", "tech", "cloud", "app", "tv",
+    "garibet", "kek", "finansy", "finbanco", "dorma",
+}
+
+
+def _estimate_volumes(
+    keyword: str,
+    tld: str,
+    tld_count: Optional[int],
+    appraisal_usd: Optional[int],
+    bids: Optional[int],
+    age_years: Optional[int],
+    tr_suggest_count: Optional[int] = None,
+    global_suggest_count: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Türkiye ve Global tahmini aylık arama hacmi + seviye endeksi (0-100) hesaplar."""
+    kw = keyword.lower()
+    length = len(kw)
+    clean = not any(c.isdigit() for c in kw) and "-" not in kw
+
+    # Global hacim skoru (0-100)
+    g_score = 18
+    if tld in ("com", "ai", "io", "org", "net", "co"):
+        g_score += 12
+    if clean and length <= 5:
+        g_score += 18
+    elif clean and length <= 8:
+        g_score += 12
+    if tld_count:
+        g_score += min(28, int(tld_count * 0.35))
+    if appraisal_usd:
+        if appraisal_usd >= 15000:
+            g_score += 18
+        elif appraisal_usd >= 5000:
+            g_score += 12
+        elif appraisal_usd >= 1500:
+            g_score += 6
+    if bids and bids >= 20:
+        g_score += 10
+    elif bids and bids >= 5:
+        g_score += 5
+    if any(k == kw or (len(k) >= 3 and (kw.startswith(k) or kw.endswith(k))) for k in HIGH_DEMAND_KEYWORDS):
+        g_score += 10
+    if global_suggest_count is not None:
+        g_score = int(g_score * 0.65 + min(10, global_suggest_count) * 4.2)
+
+    g_score = max(5, min(100, g_score))
+
+    # Türkiye hacim skoru (0-100)
+    tr_score = int(g_score * 0.42)
+    if tld == "tr" or tld.endswith(".tr"):
+        tr_score += 28
+    if any(k == kw or (len(k) >= 3 and k in kw) for k in TR_KEYWORDS):
+        tr_score += 26
+    if clean and length <= 6:
+        tr_score += 10
+    if age_years and age_years >= 10:
+        tr_score += 6
+    if tr_suggest_count is not None:
+        tr_score = int(tr_score * 0.55 + min(10, tr_suggest_count) * 5.2)
+
+    tr_score = max(5, min(100, tr_score))
+
+    def _to_est(score: int, scale: float) -> Tuple[int, str, str]:
+        # Logaritmik tahmini aylık arama bandı
+        est = int((score ** 2.15) * scale)
+        if est >= 10000:
+            label = f"~{est/1000:.1f}K/ay"
+        elif est >= 1000:
+            label = f"~{est/1000:.1f}K/ay"
+        else:
+            label = f"~{max(100, (est // 50) * 50)}/ay"
+        level = "Yüksek" if score >= 70 else "Orta" if score >= 42 else "Düşük"
+        return est, label, level
+
+    g_est, g_label, g_level = _to_est(g_score, 2.2)
+    t_est, t_label, t_level = _to_est(tr_score, 0.55)
+
+    return {
+        "global_volume_score": g_score,
+        "global_volume_est": g_est,
+        "global_volume_label": g_label,
+        "global_volume_level": g_level,
+        "tr_volume_score": tr_score,
+        "tr_volume_est": t_est,
+        "tr_volume_label": t_label,
+        "tr_volume_level": t_level,
+    }
+
 
 def _http_get(url: str, params: Optional[Dict[str, str]] = None, headers: Optional[Dict[str, str]] = None, timeout: float = 10.0, max_bytes: Optional[int] = None) -> Tuple[int, bytes]:
     if params:
@@ -196,6 +292,18 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         except Exception:
             return []
 
+    sug = _jlist(row["google_suggestions"])
+    vol = _estimate_volumes(
+        keyword=row["keyword"],
+        tld=row["tld"],
+        tld_count=row["tld_count"],
+        appraisal_usd=row["appraisal_usd"],
+        bids=row["bids"],
+        age_years=row["age_years"],
+        tr_suggest_count=row["google_suggest_count"] if row["analyzed_at"] else None,
+        global_suggest_count=row["google_suggest_count"] if row["analyzed_at"] else None,
+    )
+
     return {
         "id": row["id"],
         "name": row["name"],
@@ -212,12 +320,13 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         "appraisal_usd": row["appraisal_usd"],
         "value_score": row["value_score"],
         "score_reasons": _jlist(row["score_reasons"]),
-        "google_suggestions": _jlist(row["google_suggestions"]),
+        "google_suggestions": sug,
         "google_suggest_count": row["google_suggest_count"],
         "wayback_url": row["wayback_url"],
         "wayback_available": bool(row["wayback_available"]) if row["wayback_available"] is not None else None,
         "analyzed_at": row["analyzed_at"],
         "fetched_at": row["fetched_at"],
+        **vol,
     }
 
 
@@ -574,4 +683,14 @@ def check_single_domain(raw_domain: str) -> Dict[str, Any]:
         "value_score": score, "score_reasons": reasons[:5],
         "google_suggestions": suggestions, "wayback_available": wayback_available,
         "wayback_url": wayback_url,
+        **_estimate_volumes(
+            keyword=keyword,
+            tld=tld,
+            tld_count=None,
+            appraisal_usd=None,
+            bids=None,
+            age_years=age_years,
+            tr_suggest_count=len(suggestions),
+            global_suggest_count=len(suggestions),
+        ),
     }

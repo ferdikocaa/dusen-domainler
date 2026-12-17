@@ -1,42 +1,35 @@
 <!DOCTYPE html>
-<html lang="tr" class="dark">
+<html lang="tr">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sunucu SSL &amp; Domain Yönetimi</title>
+  <title>Domain Radar &amp; SSL Komuta Merkezi</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body class="text-slate-100 antialiased selection:bg-amber-500/30">
-  <!-- Header -->
-  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md">
-    <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
-      <div class="flex items-center gap-3">
-        <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 shadow-lg shadow-amber-500/20">
-          <svg class="h-6 w-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
           </svg>
         </div>
         <div>
-          <h1 class="text-lg font-semibold tracking-tight text-white">Düşen Değerli Domainler</h1>
-          <p class="text-xs text-slate-400">Süresi biten, yenilenmeyen ve düşmeye yakın yüksek potansiyelli domainler</p>
+          <h1>Domain Radar &amp; SSL Merkezi</h1>
+          <p>Türkiye &amp; Global Hacim Analizi • Düşen Domainler • Kapalı Ağ Toplu SSL</p>
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
-        <button id="btn-offline-toggle" type="button" title="Açıkken dış internete tek bir istek bile atılmaz"
-          class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 transition">
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-offline-toggle" type="button" class="btn btn-outline-orange" title="Açıkken dış internete hiçbir istek atılmaz">
           Çevrimdışı Koruma: AKTİF
         </button>
-        <button id="btn-how-to-buy" type="button"
-          class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2 text-xs font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-emerald-300">
-          <svg class="h-4 w-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+        <button id="btn-how-to-buy" type="button" class="btn btn-navy">
           Nasıl Alınır?
         </button>
-        <button id="btn-refresh-dropping" type="button"
-          class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 px-4 py-2 text-xs font-semibold text-white shadow-md shadow-amber-500/20 transition hover:from-amber-400 hover:to-orange-500 disabled:opacity-50">
-          <svg id="icon-refresh-dropping" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <button id="btn-refresh-dropping" type="button" class="btn btn-orange">
+          <svg id="icon-refresh-dropping" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
           </svg>
           Listeyi Güncelle
@@ -45,195 +38,184 @@
     </div>
   </header>
 
-  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
-    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2"></div>
+  <main class="container main-wrap stack-lg">
+    <div id="toast-container" class="toast-wrap"></div>
 
     <!-- Sekmeler -->
-    <div class="flex flex-wrap items-center gap-2 border-b border-slate-800/90 pb-3">
-      <button id="tab-btn-dropping" type="button"
-        class="inline-flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition">
-        Düşen Değerli Domainler
+    <div class="tabs-bar">
+      <button id="tab-btn-dropping" type="button" class="tab-pill active">
+        Düşen Domainler &amp; TR / Global Hacim
       </button>
-      <button id="tab-btn-servers" type="button"
-        class="inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white">
+      <button id="tab-btn-servers" type="button" class="tab-pill">
         Sunucular &amp; Toplu SSL Kurulumu
       </button>
     </div>
 
-    <!-- TAB 1: DROPPING -->
-    <div id="tab-panel-dropping" class="space-y-6">
-    <!-- Nasıl Alınır Rehberi (Açılır/Kapanır) -->
-    <section id="how-to-buy-panel" class="hidden glass-card rounded-2xl border-emerald-500/30 p-5 text-xs">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
-        <h2 class="text-sm font-semibold text-emerald-300">Düşen Domain Nasıl Alınır / Nereden Teklif Verilir?</h2>
-        <button id="close-how-to-buy" type="button" class="text-slate-400 hover:text-white text-base leading-none">&times;</button>
-      </div>
-      <div class="mt-3.5 grid grid-cols-1 gap-4 md:grid-cols-3 text-slate-300">
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
-          <div class="font-semibold text-white">1. Dynadot (Expired Auctions)</div>
-          <p class="text-slate-400 leading-relaxed">
-            Satırdaki <strong class="text-emerald-300">Teklif Ver</strong> butonuna tıkladığınızda doğrudan Dynadot açık artırma sayfası açılır.
-            <strong>0 teklifli</strong> domainlerde taban fiyattan ($1–$8) ilk teklifi verin; bitiş saatine kadar rakip çıkmazsa domain (+1 yıllık yenileme ücretiyle) hesabınıza geçer.
-          </p>
+    <!-- TAB 1: DÜŞEN DOMAİNLER + TR & GLOBAL HACİM -->
+    <div id="tab-panel-dropping" class="stack-lg">
+      <!-- Nasıl Alınır Rehberi -->
+      <section id="how-to-buy-panel" class="hidden panel panel-accent text-xs">
+        <div class="flex items-center justify-between" style="border-bottom:1px solid var(--border-navy);padding-bottom:0.6rem;">
+          <strong class="orange-text text-sm">Düşen Domain Nasıl Alınır / Nereden Teklif Verilir?</strong>
+          <button id="close-how-to-buy" type="button" class="btn btn-navy btn-sm">&times;</button>
         </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
-          <div class="font-semibold text-white">2. Park.io (Backorder)</div>
-          <p class="text-slate-400 leading-relaxed">
-            <code>.io</code>, <code>.co</code>, <code>.ai</code>, <code>.me</code>, <code>.gg</code> uzantıları için <strong class="text-cyan-300">Backorder Ver</strong> linkinden ücretsiz sıraya girin.
-            Domain yakalanırsa ödeme alınır; birden fazla kişi talep ettiyse aralarında kısa açık artırma yapılır.
-          </p>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-1.5">
-          <div class="font-semibold text-white">3. Alım Öncesi Hızlı Kontrol</div>
-          <p class="text-slate-400 leading-relaxed">
-            Teklif vermeden önce mutlaka <strong class="text-indigo-300">Google &amp; Wayback</strong> butonuna tıklayın:
-            Google'da gerçek aranma önerisi var mı ve Wayback geçmişi spam/kumar/çince içerikten temiz mi kontrol edin.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Anlık Domain Sorgula -->
-    <section class="glass-card rounded-2xl p-5">
-      <form id="check-domain-form" class="flex flex-col gap-3 sm:flex-row">
-        <div class="relative flex-1">
-          <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.85rem;margin-top:0.85rem;">
+          <div style="background:#06132b;border:1px solid var(--border-navy);border-radius:10px;padding:0.8rem;">
+            <strong class="white-text">1. Dynadot (Expired Auctions)</strong>
+            <p class="muted" style="margin:0.35rem 0 0;">Satırdaki <strong class="orange-text">Dynadot Teklif Ver</strong> linkinden doğrudan açık artırmaya gidilir. 0 teklifli domainlerde taban fiyattan ($1–$8) ilk teklifi verip rakip çıkmazsa domaini alabilirsiniz.</p>
           </div>
-          <input id="input-check-domain" type="text" required
-            placeholder="Tekil domain sorgula (boşta mı, ne zaman düşüyor, Google aranma sinyali) — örn: skyai.com"
-            class="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/20" />
+          <div style="background:#06132b;border:1px solid var(--border-navy);border-radius:10px;padding:0.8rem;">
+            <strong class="white-text">2. Park.io (Backorder)</strong>
+            <p class="muted" style="margin:0.35rem 0 0;"><code>.io</code>, <code>.co</code>, <code>.ai</code>, <code>.me</code> uzantıları için ücretsiz backorder sırasına girilir; yakalanırsa ödeme alınır.</p>
+          </div>
+          <div style="background:#06132b;border:1px solid var(--border-navy);border-radius:10px;padding:0.8rem;">
+            <strong class="white-text">3. TR &amp; Global Hacim Kontrolü</strong>
+            <p class="muted" style="margin:0.35rem 0 0;">Her domainde <strong class="orange-text">TR</strong> ve <strong class="sky-text">GL</strong> hacim barlarını kıyaslayıp, çevrimiçi modda <strong>Google &amp; Wayback</strong> ile teyit edin.</p>
+          </div>
         </div>
-        <button id="btn-check-domain" type="submit"
-          class="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50">
-          Sorgula
-        </button>
-      </form>
-      <div id="check-result" class="mt-4 hidden"></div>
-    </section>
+      </section>
 
-    <!-- Filtreler -->
-    <section class="glass-card rounded-2xl p-4">
-      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-        <input id="drop-search" type="text" placeholder="Listede kelime ara (örn: ai, pay, cloud)..."
-          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none lg:col-span-2" />
-
-        <select id="drop-tld"
-          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
-          <option value="">Tüm Uzantılar</option>
-          <option value="com">.com</option>
-          <option value="ai">.ai</option>
-          <option value="io">.io</option>
-          <option value="co">.co</option>
-          <option value="net">.net</option>
-          <option value="org">.org</option>
-          <option value="cc">.cc</option>
-          <option value="me">.me</option>
-        </select>
-
-        <select id="drop-min-score"
-          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
-          <option value="0">Tüm Skorlar</option>
-          <option value="60">Skor 60+</option>
-          <option value="75" selected>Skor 75+ (Yüksek)</option>
-          <option value="85">Skor 85+ (Premium)</option>
-        </select>
-
-        <select id="drop-max-len"
-          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
-          <option value="0">Tüm Uzunluklar</option>
-          <option value="5">Çok Kısa (≤5 harf)</option>
-          <option value="8">Kısa (≤8 harf)</option>
-          <option value="12">Orta (≤12 harf)</option>
-        </select>
-
-        <select id="drop-sort"
-          class="rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none">
-          <option value="score">Sırala: Fırsat Skoru</option>
-          <option value="tld_count">Sırala: TLD Yaygınlığı</option>
-          <option value="appraisal">Sırala: Değerleme ($)</option>
-          <option value="shortest">Sırala: En Kısa</option>
-          <option value="age">Sırala: En Yaşlı</option>
-        </select>
-      </div>
-      <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-        <div class="flex flex-wrap items-center gap-3">
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 select-none">
-            <input id="drop-no-bids" type="checkbox" checked class="h-3.5 w-3.5 rounded border-emerald-500 bg-slate-900 text-emerald-500" />
-            Sadece Teklif Verilmemiş (0 Teklif) Fırsatlar
-          </label>
-          <span id="drop-summary">Yükleniyor...</span>
+      <!-- 4 KPI Kartı -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Listelenen Fırsat</div>
+          <div id="kpi-total" class="kpi-val">0</div>
+          <div class="kpi-sub">Aktif filtreye uyan domain</div>
         </div>
-        <span>Kaynaklar: Dynadot Expired + Park.io • Analiz: Google Suggest + Wayback Machine</span>
-      </div>
-    </section>
+        <div class="kpi-card">
+          <div class="kpi-label">0 Teklifli Fırsat</div>
+          <div id="kpi-nobid" class="kpi-val">0</div>
+          <div class="kpi-sub">Henüz teklif verilmemiş</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Türkiye Yüksek Hacim (TR)</div>
+          <div id="kpi-tr-high" class="kpi-val">0</div>
+          <div class="kpi-sub">TR hacim skoru 65+</div>
+        </div>
+        <div class="kpi-card sky">
+          <div class="kpi-label">Global Yüksek Hacim (GL)</div>
+          <div id="kpi-gl-high" class="kpi-val">0</div>
+          <div class="kpi-sub">Global hacim skoru 70+</div>
+        </div>
+      </section>
 
-    <!-- Düşen Domainler Tablosu -->
-    <section id="dropping-container" class="glass-card rounded-2xl overflow-hidden">
-      <div class="p-12 text-center text-sm text-slate-400">Yükleniyor...</div>
-    </section>
-    </div> <!-- /TAB 1 -->
+      <!-- Tekil Domain Sorgula -->
+      <section class="panel panel-accent">
+        <form id="check-domain-form" class="row-form">
+          <input id="input-check-domain" type="text" required class="field flex-1"
+            placeholder="Tekil domain sorgula (TR &amp; Global hacim + boşta mı / ne zaman bitiyor) — örn: skyai.com" />
+          <button id="btn-check-domain" type="submit" class="btn btn-orange">Domain Sorgula</button>
+        </form>
+        <div id="check-result" class="hidden" style="margin-top:0.9rem;"></div>
+      </section>
 
-    <!-- TAB 2: SERVERS & BULK SSL -->
-    <div id="tab-panel-servers" class="hidden space-y-6">
-      <div class="grid grid-cols-1 gap-6 lg:grid-cols-5">
+      <!-- Filtre Barı -->
+      <section class="panel stack-sm">
+        <div class="filter-grid">
+          <input id="drop-search" type="text" class="field" placeholder="Kelime veya domain ara (örn: ai, finans, oto, pay)..." />
+
+          <select id="drop-tld" class="field">
+            <option value="">Tüm Uzantılar</option>
+            <option value="com">.com</option>
+            <option value="ai">.ai</option>
+            <option value="io">.io</option>
+            <option value="co">.co</option>
+            <option value="net">.net</option>
+            <option value="org">.org</option>
+            <option value="cc">.cc</option>
+            <option value="me">.me</option>
+          </select>
+
+          <select id="drop-min-score" class="field">
+            <option value="0">Tüm Skorlar</option>
+            <option value="60">Skor 60+</option>
+            <option value="75" selected>Skor 75+ (Yüksek)</option>
+            <option value="85">Skor 85+ (Premium)</option>
+          </select>
+
+          <select id="drop-max-len" class="field">
+            <option value="0">Tüm Uzunluklar</option>
+            <option value="5">Çok Kısa (≤5 harf)</option>
+            <option value="8">Kısa (≤8 harf)</option>
+            <option value="12">Orta (≤12 harf)</option>
+          </select>
+
+          <select id="drop-sort" class="field">
+            <option value="score">Sırala: Fırsat Skoru</option>
+            <option value="tr_vol">Sırala: Türkiye Hacmi (TR)</option>
+            <option value="gl_vol">Sırala: Global Hacim (GL)</option>
+            <option value="tld_count">Sırala: TLD Yaygınlığı</option>
+            <option value="appraisal">Sırala: Değerleme ($)</option>
+            <option value="shortest">Sırala: En Kısa</option>
+          </select>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-3">
+            <label class="toggle-pill">
+              <input id="drop-no-bids" type="checkbox" checked />
+              Sadece Teklif Verilmemiş (0 Teklif) Fırsatlar
+            </label>
+            <span id="drop-summary" class="muted">Yükleniyor...</span>
+          </div>
+          <span class="muted">TR &amp; Global Hacim Barları • Dynadot + Park.io</span>
+        </div>
+      </section>
+
+      <!-- Düşen Domainler Tablosu -->
+      <section id="dropping-container" class="panel panel-table">
+        <div class="text-center muted" style="padding:3rem;">Yükleniyor...</div>
+      </section>
+    </div>
+
+    <!-- TAB 2: SUNUCULAR & TOPLU SSL KURULUMU -->
+    <div id="tab-panel-servers" class="hidden stack-lg">
+      <div class="split-grid">
         <!-- Sol: Sunucu Tanımla -->
-        <section class="glass-card rounded-2xl p-5 lg:col-span-2 h-fit">
-          <h2 class="text-base font-semibold text-white">Sunucu Tanımla</h2>
-          <p class="mt-0.5 text-xs text-slate-400">
-            SSH erişimi olan sunucularınızı ekleyin; içindeki domainleri otomatik tarayıp seçtiklerinize tek tıkla toplu SSL kurun.
-          </p>
+        <section class="panel panel-accent stack-md" style="height:fit-content;">
+          <div>
+            <h2 style="margin:0;font-size:1rem;color:#fff;">Sunucu Tanımla</h2>
+            <p class="muted text-xs" style="margin:0.25rem 0 0;">
+              Linux (Nginx/Apache) veya Windows Server (IIS) sunucularınızı ekleyin; mevcut kurulu sertifikayı adresleyin, iç ağ yönlendirmesi yapın veya çevrimdışı SSL kurun.
+            </p>
+          </div>
 
-          <form id="server-form" class="mt-4 space-y-3 text-xs">
+          <form id="server-form" class="stack-sm text-xs">
             <div>
-              <label class="block text-slate-300 mb-1">Sunucu Adı</label>
-              <input id="srv-name" type="text" required placeholder="örn: Prod Nginx 1"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none" />
+              <label class="muted">Sunucu Adı</label>
+              <input id="srv-name" type="text" required class="field" placeholder="örn: İç Ağ Nginx 1" />
             </div>
 
-            <div class="grid grid-cols-3 gap-2">
-              <div class="col-span-2">
-                <label class="block text-slate-300 mb-1">Host / IP</label>
-                <input id="srv-host" type="text" required placeholder="örn: 185.x.x.x"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none" />
+            <div class="grid-3">
+              <div>
+                <label class="muted">Host / IP</label>
+                <input id="srv-host" type="text" required class="field" placeholder="10.0.1.10" />
               </div>
               <div>
-                <label class="block text-slate-300 mb-1">Port</label>
-                <input id="srv-port" type="number" value="22" min="1" max="65535" required
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none" />
+                <label class="muted">Port</label>
+                <input id="srv-port" type="number" value="22" min="1" max="65535" required class="field" />
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid-2">
               <div>
-                <label class="block text-slate-300 mb-1">SSH Kullanıcı</label>
-                <input id="srv-user" type="text" required value="root"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none" />
+                <label class="muted">SSH Kullanıcı</label>
+                <input id="srv-user" type="text" required value="root" class="field" />
               </div>
               <div>
-                <label class="block text-slate-300 mb-1">Web Sunucusu</label>
-                <select id="srv-web"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
-                  <option value="nginx">Linux — Nginx (Certbot/acme.sh)</option>
-                  <option value="apache">Linux — Apache (Certbot/acme.sh)</option>
-                  <option value="standalone">Linux — Standalone (Certbot/acme.sh)</option>
-                  <option value="iis">Windows Server — IIS (win-acme)</option>
+                <label class="muted">Web Sunucusu</label>
+                <select id="srv-web" class="field">
+                  <option value="nginx">Linux — Nginx</option>
+                  <option value="apache">Linux — Apache</option>
+                  <option value="standalone">Linux — Standalone</option>
+                  <option value="iis">Windows Server — IIS</option>
                 </select>
               </div>
             </div>
 
             <div>
-              <label class="block text-slate-300 mb-1">SSH Anahtar Yolu (opsiyonel, boşsa varsayılan ssh-agent)</label>
-              <input id="srv-key" type="text" placeholder="~/.ssh/id_ed25519"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white focus:border-emerald-500 focus:outline-none" />
-            </div>
-
-            <div>
-              <label class="block text-slate-300 mb-1">SSL Kurulum Modu</label>
-              <select id="srv-ssl-mode"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none">
+              <label class="muted">SSL Kurulum Modu</label>
+              <select id="srv-ssl-mode" class="field">
                 <option value="existing_cert" selected>Mevcut Kurulu Sertifikayı Adresle (İç Sunucu / Wildcard)</option>
                 <option value="offline_ca">İnternetsiz Dahili CA (Offline / Yeni Sertifika Üret)</option>
                 <option value="internal_acme">Kurum İçi ACME Sunucusu (Step-CA / Vault)</option>
@@ -241,59 +223,56 @@
               </select>
             </div>
 
-            <div id="srv-existing-wrap" class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div id="srv-existing-wrap" class="stack-sm" style="background:#06132b;border:1px solid var(--border-navy);border-radius:10px;padding:0.75rem;">
               <div>
-                <label class="block text-slate-300 mb-1">Sertifika Dosya Yolu (<code class="text-cyan-300">.pem / .crt / .pfx</code>)</label>
-                <input id="srv-cert-path" type="text" placeholder="örn: /etc/ssl/certs/wildcard.crt veya C:\certs\site.pfx"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-white" />
+                <label class="muted">Sertifika Dosya Yolu (<code>.pem / .crt / .pfx</code>)</label>
+                <input id="srv-cert-path" type="text" class="field font-mono" placeholder="/etc/ssl/certs/wildcard.crt" />
               </div>
               <div id="srv-keyfile-wrap">
-                <label class="block text-slate-300 mb-1">Özel Anahtar Yolu (<code class="text-cyan-300">.key / privkey.pem</code> — Linux)</label>
-                <input id="srv-cert-key-path" type="text" placeholder="örn: /etc/ssl/private/wildcard.key"
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-white" />
+                <label class="muted">Özel Anahtar Yolu (<code>.key / privkey.pem</code>)</label>
+                <input id="srv-cert-key-path" type="text" class="field font-mono" placeholder="/etc/ssl/private/wildcard.key" />
               </div>
               <div id="srv-thumb-wrap" class="hidden">
-                <label class="block text-slate-300 mb-1">Windows IIS Sertifika Thumbprint (opsiyonel, zaten kuruluysa)</label>
-                <input id="srv-cert-thumb" type="text" placeholder="örn: A1B2C3D4E5F6..."
-                  class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-white" />
+                <label class="muted">Windows IIS Thumbprint (zaten kuruluysa)</label>
+                <input id="srv-cert-thumb" type="text" class="field font-mono" placeholder="A1B2C3D4E5F6..." />
               </div>
-              <label class="inline-flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
-                <input id="srv-copy-local" type="checkbox" class="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900" />
+              <label class="inline-flex items-center gap-2 muted" style="cursor:pointer;">
+                <input id="srv-copy-local" type="checkbox" />
                 Sertifika bu makinede — hedef sunucuya <code>scp</code> ile kopyala
               </label>
             </div>
 
             <div id="srv-acme-wrap" class="hidden">
-              <label class="block text-slate-300 mb-1">Kurum İçi ACME Directory URL</label>
-              <input id="srv-acme-url" type="text" placeholder="https://ca.local.internal/acme/acme/directory"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-white focus:border-emerald-500 focus:outline-none" />
+              <label class="muted">Kurum İçi ACME Directory URL</label>
+              <input id="srv-acme-url" type="text" class="field font-mono" placeholder="https://ca.local.internal/acme/acme/directory" />
             </div>
 
             <div>
-              <label class="block text-slate-300 mb-1">E-posta (Sertifika / ACME)</label>
-              <input id="srv-email" type="email" required value="admin@local.internal" placeholder="admin@domain.com"
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-emerald-500 focus:outline-none" />
+              <label class="muted">SSH Anahtar Yolu (opsiyonel)</label>
+              <input id="srv-key" type="text" class="field font-mono" placeholder="~/.ssh/id_ed25519" />
             </div>
 
-            <button type="submit"
-              class="w-full rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 py-2.5 text-xs font-semibold text-white shadow-md hover:from-emerald-500 hover:to-teal-500 transition">
-              Sunucuyu Kaydet
-            </button>
+            <div>
+              <label class="muted">E-posta</label>
+              <input id="srv-email" type="email" required value="admin@local.internal" class="field" />
+            </div>
+
+            <button type="submit" class="btn btn-orange w-full">Sunucuyu Kaydet</button>
           </form>
         </section>
 
-        <!-- Sağ: Sunucular ve Toplu SSL Seçimi -->
-        <div class="space-y-5 lg:col-span-3">
-          <div id="servers-list" class="space-y-4">
-            <div class="glass-card rounded-2xl p-8 text-center text-xs text-slate-400">Yükleniyor...</div>
+        <!-- Sağ: Sunucu Kartları & Loglar -->
+        <div class="stack-lg">
+          <div id="servers-list" class="stack-md">
+            <div class="panel text-center muted text-xs">Yükleniyor...</div>
           </div>
 
-          <section class="glass-card rounded-2xl p-5">
+          <section class="panel stack-sm">
             <div class="flex items-center justify-between">
-              <h3 class="text-sm font-semibold text-white">Toplu SSL Kurulum Geçmişi</h3>
-              <button id="btn-refresh-ssl-logs" type="button" class="text-xs text-indigo-400 hover:text-indigo-300">Yenile</button>
+              <strong class="white-text text-sm">Toplu SSL Kurulum Geçmişi</strong>
+              <button id="btn-refresh-ssl-logs" type="button" class="btn btn-navy btn-sm">Yenile</button>
             </div>
-            <div id="ssl-logs-list" class="mt-3 space-y-2 text-xs text-slate-400 max-h-80 overflow-y-auto pr-1">
+            <div id="ssl-logs-list" class="stack-sm text-xs muted" style="max-height:20rem;overflow-y:auto;">
               Henüz kurulum yapılmadı.
             </div>
           </section>

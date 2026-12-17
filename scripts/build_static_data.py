@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from app.services.dropping_service import (  # noqa: E402
+    _estimate_volumes,
     _fetch_dynadot_expired,
     _fetch_parkio_dropping,
 )
@@ -25,6 +26,16 @@ def main():
 
     for idx, item in enumerate(ranked, 1):
         item["id"] = idx
+        item.update(
+            _estimate_volumes(
+                keyword=item["keyword"],
+                tld=item["tld"],
+                tld_count=item.get("tld_count"),
+                appraisal_usd=item.get("appraisal_usd"),
+                bids=item.get("bids"),
+                age_years=item.get("age_years"),
+            )
+        )
 
     out_dir = ROOT / "docs" / "data"
     out_dir.mkdir(parents=True, exist_ok=True)
